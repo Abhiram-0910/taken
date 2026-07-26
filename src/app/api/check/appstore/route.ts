@@ -1,0 +1,113 @@
+import { NextRequest, NextResponse } from "next/server";
+import { cacheGet, cacheSet } from "@/lib/redis";
+
+export const runtime = "edge";
+
+const TIMEOUT_MS = 4000;
+
+export async function GET(req: NextRequest) {
+  const { searchParams } = new URL(req.url);
+  const name = searchParams.get("name");
+
+  const isDevMode = process.env.NODE_ENV !== "production";
+  const forceTimeout = isDevMode && searchParams.get("force_timeout") === "true";
+
+  if (!name) {
+    return NextResponse.json(
+      {
+        category: "appstore",
+        query: "",
+        status: "unverified",
+        confidence: 0,
+        cached: false,
+        details: { matches: [] },
+        error: "Missing required query parameter 'name'",
+      },
+      { status: 400 }
+    );
+  }
+
+  const normalizedName = name.toLowerCase().replace(/[^a-z0-9 ]/g, "");
+
+  if (!normalizedName) {
+    return NextResponse.json(
+      {
+        category: "appstore",
+        query: name,
+        status: "unverified",
+        confidence: 0,
+        cached: false,
+        details: { matches: [] },
+        error: "Invalid query name after normalization",
+      },
+      { status: 400 }
+    );
+  }
+
+  if (!forceTimeout) {
+    const cachedData = await cacheGet<any>("appstore", normalizedName);
+    if (cachedData) {
+      return NextResponse.json({ ...cachedData, cached: true });
+    }
+  }
+
+  if (forceTimeout) {
+    return NextResponse.json({
+      category: "appstore",
+      query: normalizedName,
+      status: "unverified",
+      confidence: 0.0,
+      cached: false,
+      details: { matches: [] },
+      error: `Forced timeout of ${TIMEOUT_MS}ms exceeded`,
+    });
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), TIMEOUT_MS);
+
+  try {
+    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(normalizedName)}&entity=software&limit=3`;
+    const res = await fetch(url, { signal: controller.signal });
+    const data = await res.json();
+    clearTimeout(timeoutId);
+
+    const rawMatches = data.results.map((r: any) => ({
+      name: r.trackName,
+      bundleId: r.bundleId,
+      url: r.trackViewUrl,
+    }));
+
+    // iTunes search is very broad, so we must filter for actual relevance
+    const matches = rawMatches.filter((m: any) => 
+      m.name.toLowerCase().includes(normalizedName) || 
+      m.bundleId.toLowerCase().includes(normalizedName)
+    );
+
+    const status = matches.length > 0 ? "taken" : "available";
+    
+    const responseBody = {
+      category: "appstore",
+      query: normalizedName,
+      status: status,
+      confidence: 0.9,
+      cached: false,
+      details: { matches },
+      error: null,
+    };
+
+    await cacheSet("appstore", normalizedName, responseBody, 3600);
+    return NextResponse.json(responseBody);
+  } catch (err: any) {
+    clearTimeout(timeoutId);
+    return NextResponse.json({
+      category: "appstore",
+      query: normalizedName,
+      status: "unverified",
+      confidence: 0,
+      cached: false,
+      details: { matches: [] },
+      error: err.name === "AbortError" ? `Timeout of ${TIMEOUT_MS}ms exceeded` : err.message,
+    });
+  }
+}
