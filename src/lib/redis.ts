@@ -29,7 +29,7 @@ export async function cacheGet<T>(
       const cached = await redis.get<T>(key);
       if (cached) return cached;
     } catch (error) {
-      console.warn(`[Redis Cache Get Error] ${key}:`, error);
+      console.warn("[Redis Cache Get Error]", key, ":", error);
     }
   }
 
@@ -62,7 +62,7 @@ export async function cacheSet<T>(
       await redis.set(key, data, { ex: ttlSeconds });
       return;
     } catch (error) {
-      console.warn(`[Redis Cache Set Error] ${key}:`, error);
+      console.warn("[Redis Cache Set Error]", key, ":", error);
     }
   }
 

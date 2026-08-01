@@ -40,33 +40,6 @@ async function checkGitHub(normalizedName: string, remainingTimeMs: number): Pro
 }
 
 /**
- * Check X/Twitter via HTTP HEAD
- */
-async function checkX(normalizedName: string, remainingTimeMs: number): Promise<SocialCheckResult> {
-  const url = `https://x.com/${normalizedName}`;
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), remainingTimeMs);
-
-  try {
-    const res = await fetch(url, { 
-      method: "HEAD", 
-      signal: controller.signal,
-      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" }
-    });
-    clearTimeout(timeoutId);
-
-    // X often returns 200 for valid users, and 404 for non-existent users
-    if (res.status === 200) return { platform: "x", url, status: "taken", confidence: 0.6, error: null };
-    if (res.status === 404) return { platform: "x", url, status: "available", confidence: 0.6, error: null };
-    
-    return { platform: "x", url, status: "unverified", confidence: 0, error: `HTTP ${res.status}` };
-  } catch (err: any) {
-    clearTimeout(timeoutId);
-    return { platform: "x", url, status: "unverified", confidence: 0, error: err.name === "AbortError" ? "Timeout" : err.message };
-  }
-}
-
-/**
  * Check Instagram via HTTP GET and title parsing
  */
 async function checkInstagram(normalizedName: string, remainingTimeMs: number): Promise<SocialCheckResult> {
@@ -85,7 +58,11 @@ async function checkInstagram(normalizedName: string, remainingTimeMs: number): 
     const titleMatch = text.match(/<title>(.*?)<\/title>/);
     const title = titleMatch ? titleMatch[1] : "";
 
-    if (title === "Instagram" || title.includes("Page Not Found")) {
+    // An exact match for "Instagram" means we hit the login wall (or a soft block).
+    if (title === "Instagram") {
+      return { platform: "instagram", url, status: "unverified", confidence: 0, error: "Login wall / rate limited" };
+    }
+    if (title.includes("Page Not Found")) {
       return { platform: "instagram", url, status: "available", confidence: 0.7, error: null };
     }
     if (title.toLowerCase().includes(normalizedName.toLowerCase()) || title.includes("Instagram photos and videos")) {
@@ -99,42 +76,53 @@ async function checkInstagram(normalizedName: string, remainingTimeMs: number): 
   }
 }
 
+/**
+ * Check X/Twitter via HTTP HEAD
+ */
+async function checkX(normalizedName: string, remainingTimeMs: number): Promise<SocialCheckResult> {
+  const url = `https://x.com/${normalizedName}`;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), remainingTimeMs);
+
+  try {
+    const res = await fetch(url, { 
+      method: "HEAD", 
+      signal: controller.signal,
+      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" }
+    });
+    clearTimeout(timeoutId);
+
+    if (res.status === 200) return { platform: "x", url, status: "taken", confidence: 0.6, error: null };
+    // X aggressively rate-limits or returns 403 for non-existent users
+    // We leave it unverified on 403 to avoid false positives (saying available when just rate limited)
+    if (res.status === 404) return { platform: "x", url, status: "available", confidence: 0.6, error: null };
+    
+    return { platform: "x", url, status: "unverified", confidence: 0, error: `HTTP ${res.status}` };
+  } catch (err: any) {
+    clearTimeout(timeoutId);
+    return { platform: "x", url, status: "unverified", confidence: 0, error: err.name === "AbortError" ? "Timeout" : err.message };
+  }
+}
+
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const name = searchParams.get("name");
 
-  // Fix #1: Gate force_timeout strictly to non-production environments
   const isDevMode = process.env.NODE_ENV !== "production";
   const forceTimeout = isDevMode && searchParams.get("force_timeout") === "true";
 
   if (!name) {
     return NextResponse.json(
-      {
-        category: "social",
-        query: "",
-        status: "unverified",
-        confidence: 0,
-        cached: false,
-        details: { social: [] },
-        error: "Missing required query parameter 'name'",
-      },
+      { category: "social", query: "", status: "unverified", confidence: 0, cached: false, details: { social: [] }, error: "Missing required query parameter 'name'" },
       { status: 400 }
     );
   }
 
-  const normalizedName = name.toLowerCase().replace(/[^a-z0-9_]/g, ""); // Allow underscores for social handles
+  const normalizedName = name.toLowerCase().replace(/[^a-z0-9_]/g, "");
 
   if (!normalizedName) {
     return NextResponse.json(
-      {
-        category: "social",
-        query: name,
-        status: "unverified",
-        confidence: 0,
-        cached: false,
-        details: { social: [] },
-        error: "Invalid query name after normalization",
-      },
+      { category: "social", query: name, status: "unverified", confidence: 0, cached: false, details: { social: [] }, error: "Invalid query name after normalization" },
       { status: 400 }
     );
   }
@@ -176,16 +164,18 @@ export async function GET(req: NextRequest) {
     ]);
 
     const hasErrorsOrUnverified = results.some((r) => r.status === "unverified" || r.error !== null);
-    const availableCount = results.filter((r) => r.status === "available").length;
+    const takenCount = results.filter((r) => r.status === "taken").length;
     
-    let overallStatus: "available" | "taken" | "unverified" = "taken";
-    if (hasErrorsOrUnverified) {
-      overallStatus = "unverified";
-    } else if (availableCount > 0) {
+    // Aggregator bug fix: if ANY platform is taken, the brand name is functionally taken on social.
+    // We only call it "available" if ZERO are taken AND we didn't hit any unverified/error walls.
+    let overallStatus: "available" | "taken" | "unverified" = "unverified";
+    
+    if (takenCount > 0) {
+      overallStatus = "taken";
+    } else if (!hasErrorsOrUnverified) {
       overallStatus = "available";
     }
 
-    // Confidence is average of individual confidences
     const confidenceSum = results.reduce((sum, r) => sum + r.confidence, 0);
     const overallConfidence = results.length > 0 ? confidenceSum / results.length : 0;
 
@@ -216,3 +206,4 @@ export async function GET(req: NextRequest) {
     });
   }
 }
+
