@@ -32,7 +32,7 @@ flowchart TD
         PlayScrape[Google Play Scraper - Best Effort]
         GitHubAPI[GitHub REST API - PAT Auth]
         USPTO[USPTO tmsearch.uspto.gov]
-        Claude[Anthropic Claude Haiku API]
+        Gemini[Google Gemini API]
     end
 
     UI -->|Parallel Fetch 1| EP1
@@ -52,7 +52,7 @@ flowchart TD
     EP4 --> PlayScrape
     EP5 --> GitHubAPI
     EP6 --> USPTO
-    EP7 --> Claude
+    EP7 --> Gemini
 ```
 
 ---
@@ -76,7 +76,7 @@ flowchart TD
 - **Response Caching**: Each endpoint queries Upstash Redis with key `cache:{endpoint}:{normalized_name}`. TTL is 3600s (1 hour).
 - **LLM Cost Protection**:
   - `/api/check/linguistic` is protected by IP-based rate limiting (e.g., max 10 checks/hour per IP).
-  - Global daily quota enforced via Upstash counter `quota:linguistic:daily:{YYYY-MM-DD}` to prevent runaway Claude API costs.
+  - Global daily quota enforced via Upstash counter `quota:linguistic:daily:{YYYY-MM-DD}` to prevent runaway Gemini API costs.
 
 ---
 
@@ -155,3 +155,21 @@ The frontend client calculates an overall **Brand Usability Score (0-100)** as r
 *Note: Trademark checks (previously 15%) are excluded from the 0-100 automated score because they require manual review. They are shown as a separate "Needs Manual Review" flag alongside the score to prevent a permanent 15% gap in automated scoring.*
 
 **Unverified Exclusion Rule**: Any category that returns an `unverified` status is completely excluded from both the earned score sum *and* the total weight denominator. This ensures that timed-out or rate-limited endpoints do not artificially penalize the score; the score dynamically scales to reflect only the endpoints that definitively resolved.
+
+---
+
+## 7. BYOK (Bring Your Own Key) Architecture
+
+To support users bringing their own API keys (for Gemini, OpenAI, Anthropic, Grok, and OpenRouter), a trust-first architecture is implemented. The routing path is strictly determined by each provider's CORS support on their edge layer.
+
+**Design Pattern:**
+1. **Direct Client-Side Calls (No Proxy)**: For providers that support CORS from standard browser origins, the key is used directly from the client and never touches our server.
+   - **Supported**: Gemini, Anthropic, OpenRouter, Grok (xAI)
+2. **Server-Proxy Fallback**: For providers whose API gateway aggressively blocks CORS (e.g., dropping `Access-Control-Allow-Origin` for structurally realistic but unauthorized keys, causing opaque browser network errors), the key is passed to a Next.js serverless function. The server immediately proxies the request and drops the key from memory. It is never logged or persisted.
+   - **Supported**: OpenAI
+
+**Trust UI Requirements:**
+- The interface will provide a timestamped request/response receipt to prove exactly what data was sent and received.
+- For the proxied OpenAI path, the receipt explicitly states that the key passed through our server for that single request and was never stored.
+- Keys are strictly stored in the browser's `sessionStorage` (or in-memory state), never in `localStorage`, ensuring they are wiped when the tab/browser is closed.
+- Model lists are dynamically fetched from each provider's respective `/models` (or equivalent) endpoint using the user's provided key at request time. This ensures users always have access to the latest models without requiring application updates, and models are never hardcoded.

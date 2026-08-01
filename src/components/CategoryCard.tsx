@@ -1,6 +1,7 @@
 import React from 'react';
 import { EndpointState } from '@/hooks/useCheckAvailability';
 import { CheckCircle2, XCircle, AlertTriangle, Loader2, ExternalLink } from 'lucide-react';
+import { translateError } from '@/lib/errorTranslator';
 
 interface CategoryCardProps {
   category: string;
@@ -17,48 +18,52 @@ export function CategoryCard({ category, state }: CategoryCardProps) {
     }
   };
 
-  const getStatusIcon = (status: string) => {
-    if (status === 'available' || status === 'clear') return <CheckCircle2 className="w-5 h-5 text-emerald-500" />;
-    if (status === 'taken' || status === 'flagged') return <XCircle className="w-5 h-5 text-rose-500" />;
-    if (status === 'manual_check_required') return <AlertTriangle className="w-5 h-5 text-amber-500" />;
-    return <AlertTriangle className="w-5 h-5 text-gray-500" />;
+  const getStatusColor = (status: string) => {
+    if (status === 'available' || status === 'clear') return 'text-stamp-green';
+    if (status === 'taken' || status === 'flagged') return 'text-stamp-red';
+    if (status === 'manual_check_required') return 'text-brass';
+    return 'text-stamp-gray';
   };
 
-  const getStatusColor = (status: string) => {
-    if (status === 'available' || status === 'clear') return 'text-emerald-500 bg-emerald-500/10 border-emerald-500/20';
-    if (status === 'taken' || status === 'flagged') return 'text-rose-500 bg-rose-500/10 border-rose-500/20';
-    if (status === 'manual_check_required') return 'text-amber-500 bg-amber-500/10 border-amber-500/20';
-    return 'text-gray-400 bg-gray-800/50 border-gray-700';
-  };
+  // Generate a fixed rotation based on category name length so it's consistent but looks organic
+  const rotation = -3 + (category.length % 7);
 
   return (
-    <div className="bg-gray-900/40 border border-gray-800 rounded-2xl p-6 backdrop-blur-xl hover:bg-gray-900/60 transition-all duration-300">
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="text-lg font-semibold text-white tracking-wide">{formatCategory(category)}</h3>
-        {state.status === 'loading' && <Loader2 className="w-5 h-5 text-indigo-500 animate-spin" />}
+    <div className="bg-paper border border-[#e5dfd3] shadow-md rounded-sm p-6 relative transition-shadow hover:shadow-lg">
+      <div className="flex items-start justify-between mb-6">
+        <h3 className="text-lg font-bold text-ink tracking-tight">{formatCategory(category)}</h3>
+        
+        {state.status === 'loading' && <Loader2 className="w-5 h-5 text-brass animate-spin" />}
+        
+        {/* The Stamp Badge */}
         {(state.status === 'resolved' || state.status === 'error') && state.data?.status && (
-           <div className={`px-3 py-1 rounded-full text-xs font-medium border flex items-center gap-2 ${getStatusColor(state.data.status)}`}>
-             {getStatusIcon(state.data.status)}
-             {state.data.status.replace(/_/g, ' ').toUpperCase()}
+           <div 
+             className={`px-3 py-1 font-bold tracking-widest border-2 border-current text-sm uppercase animate-stamp stamp-texture ${getStatusColor(state.data.status)}`}
+             style={{ '--stamp-rotate': `${rotation}deg` } as React.CSSProperties}
+           >
+             {state.data.status.replace(/_/g, ' ')}
            </div>
         )}
+        
         {state.status === 'error' && !state.data?.status && (
-           <div className="px-3 py-1 rounded-full text-xs font-medium border text-gray-400 bg-gray-800/50 border-gray-700">
-             <AlertTriangle className="w-4 h-4 inline-block mr-1" />
+           <div 
+             className="px-3 py-1 font-bold tracking-widest border-2 border-current text-sm uppercase animate-stamp stamp-texture text-stamp-gray"
+             style={{ '--stamp-rotate': `${rotation}deg` } as React.CSSProperties}
+           >
              UNVERIFIED
            </div>
         )}
       </div>
 
-      <div className="min-h-[80px]">
+      <div className="min-h-[80px] font-ibm-plex-mono text-sm">
         {state.status === 'idle' && (
-          <p className="text-gray-500 text-sm">Ready to check.</p>
+          <p className="text-ink/60">Awaiting check initialization...</p>
         )}
         
         {state.status === 'loading' && (
           <div className="space-y-3 animate-pulse">
-            <div className="h-4 bg-gray-800 rounded w-3/4"></div>
-            <div className="h-4 bg-gray-800 rounded w-1/2"></div>
+            <div className="h-4 bg-[#e5dfd3] rounded w-3/4"></div>
+            <div className="h-4 bg-[#e5dfd3] rounded w-1/2"></div>
           </div>
         )}
 
@@ -66,11 +71,11 @@ export function CategoryCard({ category, state }: CategoryCardProps) {
           <div className="space-y-4">
             {/* 1. AVAILABILITY SHAPE */}
             {(state.data.status === 'available' || state.data.status === 'taken') && state.data.details?.items && (
-              <ul className="space-y-2">
+              <ul className="space-y-2 border-t border-[#e5dfd3] pt-3 mt-3">
                 {state.data.details.items.map((item: any, i: number) => (
-                  <li key={i} className="flex justify-between items-center text-sm">
-                    <span className="text-gray-300">{item.platform || item.tld || item.id || 'Platform'}</span>
-                    <span className={item.available ? 'text-emerald-400' : 'text-rose-400'}>
+                  <li key={i} className="flex justify-between items-center">
+                    <span className="text-ink/80">{item.platform || item.tld || item.id || 'Platform'}</span>
+                    <span className={`font-semibold ${item.available ? 'text-stamp-green' : 'text-stamp-red'}`}>
                       {item.available ? 'Available' : 'Taken'}
                     </span>
                   </li>
@@ -80,25 +85,25 @@ export function CategoryCard({ category, state }: CategoryCardProps) {
 
             {/* 2. RISK SHAPE (Linguistic) */}
             {(state.data.status === 'flagged' || state.data.status === 'clear') && (
-              <div className="space-y-3">
+              <div className="space-y-3 border-t border-[#e5dfd3] pt-3 mt-3">
                 {state.data.status === 'flagged' && state.data.details?.findings && (
                   <ul className="space-y-3">
                     {state.data.details.findings.map((f: any, i: number) => (
-                      <li key={i} className="bg-rose-500/10 border border-rose-500/20 p-3 rounded-lg text-sm">
-                        <div className="flex justify-between items-center mb-1">
-                          <span className="font-semibold text-rose-400">{f.language}</span>
-                          <span className="text-xs uppercase px-2 py-0.5 rounded bg-rose-500/20 text-rose-300">{f.severity}</span>
+                      <li key={i} className="border-l-2 border-stamp-red pl-3 text-xs">
+                        <div className="flex justify-between items-center mb-1 font-archivo font-bold text-ink">
+                          <span>{f.language}</span>
+                          <span className="text-stamp-red uppercase">{f.severity}</span>
                         </div>
-                        <p className="text-gray-300 text-xs leading-relaxed">{f.concern}</p>
+                        <p className="text-ink/80 leading-relaxed font-archivo">{f.concern}</p>
                       </li>
                     ))}
                   </ul>
                 )}
                 {state.data.status === 'clear' && state.data.details?.findings?.length === 0 && (
-                  <p className="text-emerald-400/80 text-sm">No significant risks detected across checked regions.</p>
+                  <p className="text-stamp-green/90">No significant risks detected across checked regions.</p>
                 )}
                 {typeof state.data.confidence === 'number' && (
-                  <p className="text-xs text-gray-500 text-right mt-2">
+                  <p className="text-xs text-ink/50 text-right mt-2">
                     Confidence: {Math.round(state.data.confidence * 100)}%
                   </p>
                 )}
@@ -107,13 +112,13 @@ export function CategoryCard({ category, state }: CategoryCardProps) {
 
             {/* 3. TRADEMARK SHAPE (Static Deep-link) */}
             {state.data.status === 'manual_check_required' && state.data.details?.searchUrl && (
-              <div className="space-y-3">
-                <p className="text-sm text-gray-400">{state.data.details.note}</p>
+              <div className="space-y-3 border-t border-[#e5dfd3] pt-3 mt-3">
+                <p className="text-ink/70">{state.data.details.note}</p>
                 <a 
                   href={state.data.details.searchUrl} 
                   target="_blank" 
                   rel="noreferrer"
-                  className="inline-flex items-center gap-2 text-sm text-indigo-400 hover:text-indigo-300 transition-colors"
+                  className="inline-flex items-center gap-2 text-brass hover:text-brass/80 transition-colors font-bold font-archivo"
                 >
                   Search USPTO Database <ExternalLink className="w-4 h-4" />
                 </a>
@@ -121,9 +126,15 @@ export function CategoryCard({ category, state }: CategoryCardProps) {
             )}
 
             {/* Fallback for unverified */}
-            {state.data.status === 'unverified' && (
-              <p className="text-gray-500 text-sm">Check could not be completed reliably.</p>
-            )}
+            {state.data.status === 'unverified' && (() => {
+              const translatedError = translateError(state.error || state.data.error);
+              return (
+                <div className="space-y-2 border-t border-[#e5dfd3] pt-3 mt-3">
+                  <p className="text-stamp-red font-bold font-archivo">{translatedError?.message}</p>
+                  <p className="text-ink/60 text-xs font-archivo">{translatedError?.nextAction}</p>
+                </div>
+              );
+            })()}
           </div>
         )}
       </div>

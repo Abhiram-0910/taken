@@ -11,14 +11,14 @@ export default function Home() {
   const categories = Object.keys(results) as Category[];
 
   return (
-    <main className="min-h-screen bg-gray-950 text-white selection:bg-indigo-500/30">
+    <main className="min-h-screen selection:bg-brass/30 text-paper">
       <div className="max-w-6xl mx-auto px-6 py-24">
         {/* Header Section */}
-        <div className="text-center mb-16 space-y-6">
-          <h1 className="text-6xl font-black tracking-tighter bg-gradient-to-r from-white via-indigo-200 to-indigo-500 bg-clip-text text-transparent">
+        <div className="text-center mb-16 space-y-4">
+          <h1 className="text-6xl font-black tracking-tight font-archivo uppercase text-paper">
             Is it Taken?
           </h1>
-          <p className="text-xl text-gray-400 max-w-2xl mx-auto leading-relaxed">
+          <p className="text-lg text-paper/70 max-w-2xl mx-auto leading-relaxed font-archivo">
             Instantly verify brand name availability across global domains, social platforms, app stores, and linguistic risks.
           </p>
         </div>
