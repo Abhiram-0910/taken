@@ -52,7 +52,12 @@ export async function GET(req: NextRequest) {
 
   // 2. Strict Rate Limiting (fail closed if Redis is unreachable)
   const ip = req.headers.get("x-forwarded-for") || "unknown";
-  const dateStr = new Date().toISOString().split("T")[0]; // YYYY-MM-DD
+  // Compute today's date in Pacific Time so the quota key rolls over at
+  // midnight PT — matching Gemini's actual daily reset and the reset
+  // timestamp shown to users via getNextMidnightPT() in errorTranslator.ts.
+  const dateStr = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Los_Angeles",
+  }).format(new Date()); // yields "YYYY-MM-DD" (en-CA locale uses ISO date format)
   const globalKey = `quota:linguistic:daily:${dateStr}`;
   const ipKey = `quota:linguistic:ip:${ip}`;
 

@@ -40,10 +40,38 @@ export function translateError(rawError: string | null | undefined): TranslatedE
     };
   }
 
+  // Helper to compute next midnight Pacific Time
+  const getNextMidnightPT = () => {
+    const d = new Date();
+    d.setUTCMilliseconds(0);
+    d.setUTCSeconds(0);
+    d.setUTCMinutes(0);
+    
+    while (true) {
+      d.setUTCHours(d.getUTCHours() + 1);
+      const formatter = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Los_Angeles',
+        hour: 'numeric',
+        hourCycle: 'h23'
+      });
+      if (parseInt(formatter.format(d)) === 0) {
+        break;
+      }
+    }
+    return d;
+  };
+
   // 5. Rate Limits (System)
   if (errorLower.includes('rate limit check failed') || errorLower.includes('quota exceeded')) {
+    const nextReset = getNextMidnightPT();
+    const localTimeStr = new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZoneName: 'short'
+    }).format(nextReset);
+
     return {
-      message: "We've reached our global daily limit for automated safety checks. This result is excluded from your score.",
+      message: `We've reached our global daily limit. This limit resets at ${localTimeStr}. This result is excluded from your score.`,
       nextAction: "Unlock immediate access by providing your own API key in the settings panel."
     };
   }
