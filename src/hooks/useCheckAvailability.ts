@@ -1,4 +1,6 @@
 import { useState, useCallback } from 'react';
+import { useBYOK } from '@/components/BYOKContext';
+import { ProviderAdapter } from '@/lib/providers';
 
 export type Category = 'domains' | 'social' | 'appstore' | 'playstore' | 'github' | 'linguistic' | 'trademark';
 
@@ -24,6 +26,8 @@ export function useCheckAvailability() {
   const [results, setResults] = useState<OrchestrationState>(initialState);
   const [isChecking, setIsChecking] = useState(false);
   const [currentQuery, setCurrentQuery] = useState('');
+  
+  const { config } = useBYOK();
 
   const check = useCallback(async (name: string) => {
     setIsChecking(true);
@@ -41,17 +45,23 @@ export function useCheckAvailability() {
 
     const promises = categories.map(async (category) => {
       try {
-        const res = await fetch(`/api/check/${category}?name=${encodeURIComponent(name)}`);
-        
         let data;
-        try {
-          data = await res.json();
-        } catch {
-          data = null;
-        }
+        
+        if (category === 'linguistic' && config.gemini.enabled && config.gemini.key) {
+          // Client-side direct call using user's key
+          data = await ProviderAdapter.checkLinguistic('gemini', config.gemini.key, name);
+        } else {
+          // Standard server proxy call
+          const res = await fetch(`/api/check/${category}?name=${encodeURIComponent(name)}`);
+          try {
+            data = await res.json();
+          } catch {
+            data = null;
+          }
 
-        if (!res.ok || !data || !data.status) {
-          throw new Error(data?.error || `HTTP ${res.status} or invalid JSON`);
+          if (!res.ok || !data || !data.status) {
+            throw new Error(data?.error || `HTTP ${res.status} or invalid JSON`);
+          }
         }
 
         setResults(prev => ({
@@ -78,7 +88,7 @@ export function useCheckAvailability() {
     // Wait for all to settle before changing isChecking, but they render independently because of setResults in map
     await Promise.allSettled(promises);
     setIsChecking(false);
-  }, []);
+  }, [config]);
 
   return { results, check, isChecking, currentQuery };
 }

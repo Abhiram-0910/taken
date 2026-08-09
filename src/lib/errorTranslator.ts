@@ -1,6 +1,7 @@
 export interface TranslatedError {
   message: string;
   nextAction: string;
+  actionType?: 'openSettings';
 }
 
 export function translateError(rawError: string | null | undefined): TranslatedError | null {
@@ -72,7 +73,8 @@ export function translateError(rawError: string | null | undefined): TranslatedE
 
     return {
       message: `We've reached our global daily limit. This limit resets at ${localTimeStr}. This result is excluded from your score.`,
-      nextAction: "Unlock immediate access by providing your own API key in the settings panel."
+      nextAction: "Unlock immediate access by providing your own API key in the settings panel.",
+      actionType: 'openSettings'
     };
   }
 
@@ -103,7 +105,8 @@ export function translateError(rawError: string | null | undefined): TranslatedE
   if (errorLower.includes('missing x-openai-key') || errorLower.includes('missing x-api-key') || errorLower.includes('missing x-goog-api-key')) {
     return {
       message: "Your API key is missing.",
-      nextAction: "Please add your API key in the settings panel to continue."
+      nextAction: "Please add your API key in the settings panel to continue.",
+      actionType: 'openSettings'
     };
   }
 

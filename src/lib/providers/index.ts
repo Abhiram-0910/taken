@@ -48,6 +48,84 @@ export class ProviderAdapter {
   }
 
   /**
+   * Performs a linguistic check using the provided BYOK API key.
+   */
+  static async checkLinguistic(provider: ProviderName, apiKey: string, name: string): Promise<any> {
+    if (provider !== 'gemini') {
+      throw new Error(`Linguistic checks are currently only supported for Gemini.`);
+    }
+    
+    // TODO(TECH-DEBT): The prompt and response schema below are duplicated from 
+    // src/app/api/check/linguistic/route.ts to bypass the server for BYOK calls. 
+    // If the main schema changes, it MUST be updated here to prevent BYOK users 
+    // from getting a different structural result.
+    
+    // Direct Client-Side Call to Gemini for Linguistic Check
+    const prompt = `Analyze the term "${name}" for offensive, vulgar, or heavily negative associations in Spanish, French, German, Mandarin, Hindi, and Arabic. Return "clear" if there are no concerns, or "flagged" if there are issues, along with the findings. Provide a confidence score from 0.0 to 1.0.`;
+
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-lite-001:generateContent?key=${apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: "OBJECT",
+              properties: {
+                status: { type: "STRING", description: "Must be exactly 'clear' or 'flagged'" },
+                confidence: { type: "NUMBER", description: "Confidence score from 0.0 to 1.0" },
+                findings: {
+                  type: "ARRAY",
+                  items: {
+                    type: "OBJECT",
+                    properties: {
+                      language: { type: "STRING" },
+                      concern: { type: "STRING" },
+                      severity: { type: "STRING", description: "Must be exactly 'low', 'medium', or 'high'" }
+                    },
+                    required: ["language", "concern", "severity"]
+                  }
+                }
+              },
+              required: ["status", "confidence", "findings"]
+            }
+          }
+        })
+      }
+    );
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || `Gemini API error ${res.status}`);
+    }
+
+    const data = await res.json();
+    const resultText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!resultText) throw new Error("AI_MALFORMED_OUTPUT: No valid text returned");
+
+    let parsed;
+    try {
+      parsed = JSON.parse(resultText);
+    } catch {
+      throw new Error("AI_MALFORMED_OUTPUT: Response is not valid JSON");
+    }
+
+    return {
+      category: "linguistic",
+      query: name,
+      status: parsed.status,
+      confidence: parsed.confidence,
+      cached: false,
+      details: { findings: parsed.findings || [] },
+      disclaimer: "Not legal advice. Shown for informational risk screening only."
+    };
+  }
+
+  /**
    * Defensive sanitization: strips all query parameters from URLs before
    * exposing them in the Trust UI, ensuring no keys are accidentally leaked
    * if we ever switch from header-based auth to query-param auth.

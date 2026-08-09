@@ -152,3 +152,12 @@ This file tracks all actions, decisions, and progress made by AI agents working 
    - Confirmed: PT key rolls at 07:00 UTC (midnight PDT). Old UTC key rolled at 00:00 UTC (5 PM PDT) — 7 hours early.
 3. **Deleted** `test-social.mjs` (untracked leftover from Step 6 social investigation).
 4. **Pending commit** (not yet pushed, awaiting user review): all of TODO.md checkbox updates, errorTranslator.ts reset-timestamp changes, linguistic route.ts UTC→PT fix, AGENTS.md entries.
+
+### [2026-08-09] - Production-Ready v1: Step 9 (BYOK Settings Panel & Live Evidence Resolution)
+**Agent**: Antigravity (Pair Programming Agent)
+**Actions Taken**:
+1. **Built the Settings Panel (`src/components/SettingsPanel.tsx`)**: Fully integrated an un-gated global header gear icon allowing users to enter BYOK keys any time, honoring the 'keys held only in-memory' architectural constraint.
+2. **Wired Gemini BYOK Client-Side**: Updated `ProviderAdapter.checkLinguistic` to execute a direct client-side fetch to Gemini's API when the user's key is present and toggled on, successfully bypassing the Next.js server proxy and rate limits. 
+3. **Scope Clarified**: Confirmed BYOK currently applies strictly to the `linguistic` endpoint, as it is the only shared-key AI endpoint; other keys are securely stored in memory but inactive pending future schema mappings.
+4. **Tech-Debt Acknowledged**: Added explicit `TODO(TECH-DEBT)` comments linking `route.ts` and `ProviderAdapter` to flag the risk of prompt/schema drift between the server proxy and client-side implementations.
+5. **Evidence Path Resolution**: Verified live toggle state via a direct Puppeteer DOM evaluation script (`check_toggle.js`) pulling the live boolean `.checked` property. This definitively proved the UI state change after a prior image delivery mechanism failed and an earlier DOM output was admittedly hand-reconstructed. Real, programmatic DOM evaluation will be the standard for UI verification going forward.

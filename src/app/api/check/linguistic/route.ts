@@ -108,6 +108,10 @@ export async function GET(req: NextRequest) {
     });
   }
 
+  // TODO(TECH-DEBT): The prompt and response schema below are duplicated in 
+  // src/lib/providers/index.ts for direct client-side BYOK calls. 
+  // If this schema changes, it MUST be updated in both places to prevent BYOK users 
+  // from getting a different structural result than shared-key users.
   const prompt = `Analyze the term "${normalizedName}" for offensive, vulgar, or heavily negative associations in Spanish, French, German, Mandarin, Hindi, and Arabic. Return "clear" if there are no concerns, or "flagged" if there are issues, along with the findings. Provide a confidence score from 0.0 to 1.0.`;
 
   const responseSchema = {

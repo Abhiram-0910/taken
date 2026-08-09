@@ -1,7 +1,8 @@
 import React from 'react';
 import { EndpointState } from '@/hooks/useCheckAvailability';
-import { CheckCircle2, XCircle, AlertTriangle, Loader2, ExternalLink } from 'lucide-react';
+import { CheckCircle2, XCircle, AlertTriangle, Loader2, ExternalLink, Settings } from 'lucide-react';
 import { translateError } from '@/lib/errorTranslator';
+import { useBYOK } from './BYOKContext';
 
 interface CategoryCardProps {
   category: string;
@@ -9,6 +10,8 @@ interface CategoryCardProps {
 }
 
 export function CategoryCard({ category, state }: CategoryCardProps) {
+  const { setSettingsOpen } = useBYOK();
+
   const formatCategory = (cat: string) => {
     switch(cat) {
       case 'appstore': return 'App Store';
@@ -129,9 +132,20 @@ export function CategoryCard({ category, state }: CategoryCardProps) {
             {state.data.status === 'unverified' && (() => {
               const translatedError = translateError(state.error || state.data.error);
               return (
-                <div className="space-y-2 border-t border-[#e5dfd3] pt-3 mt-3">
+                <div className="space-y-3 border-t border-[#e5dfd3] pt-3 mt-3">
                   <p className="text-stamp-red font-bold font-archivo">{translatedError?.message}</p>
-                  <p className="text-ink/60 text-xs font-archivo">{translatedError?.nextAction}</p>
+                  
+                  {translatedError?.actionType === 'openSettings' ? (
+                    <button 
+                      onClick={() => setSettingsOpen(true)}
+                      className="inline-flex items-center gap-2 text-xs font-archivo text-brass hover:text-[#c29d63] transition-colors bg-brass/10 hover:bg-brass/20 px-3 py-1.5 rounded-sm uppercase tracking-wide font-bold"
+                    >
+                      <Settings className="w-3 h-3" />
+                      Open Settings
+                    </button>
+                  ) : (
+                    <p className="text-ink/60 text-xs font-archivo">{translatedError?.nextAction}</p>
+                  )}
                 </div>
               );
             })()}
