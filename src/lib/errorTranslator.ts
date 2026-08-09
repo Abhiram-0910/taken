@@ -122,8 +122,7 @@ export function translateError(rawError: string | null | undefined): TranslatedE
     errorLower.includes('[api error 401]') || 
     errorLower.includes('[api error 403]') ||
     errorLower.includes('api key not valid') ||
-    errorLower.includes('gemini api error 400') ||
-    errorLower.includes('[api error 400]')
+    errorLower.includes('api_key_invalid')
   ) {
     return {
       message: "Your API key was rejected. This result is excluded from your overall score.",

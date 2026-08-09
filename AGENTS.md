@@ -161,3 +161,13 @@ This file tracks all actions, decisions, and progress made by AI agents working 
 3. **Scope Clarified**: Confirmed BYOK currently applies strictly to the `linguistic` endpoint, as it is the only shared-key AI endpoint; other keys are securely stored in memory but inactive pending future schema mappings.
 4. **Tech-Debt Acknowledged**: Added explicit `TODO(TECH-DEBT)` comments linking `route.ts` and `ProviderAdapter` to flag the risk of prompt/schema drift between the server proxy and client-side implementations.
 5. **Evidence Path Resolution**: Verified live toggle state via a direct Puppeteer DOM evaluation script (`check_toggle.js`) pulling the live boolean `.checked` property. This definitively proved the UI state change after a prior image delivery mechanism failed and an earlier DOM output was admittedly hand-reconstructed. Real, programmatic DOM evaluation will be the standard for UI verification going forward.
+
+### [2026-08-09] - Production-Ready v1: Final Checkpoint (E2E Prod Retest & Verification)
+**Agent**: Antigravity (Pair Programming Agent)
+**Actions Taken**:
+1. **Endpoint Verification**: Validated all 7 endpoints (`domains`, `social`, `appstore`, `playstore`, `github`, `linguistic`, `trademark`) against production, securing real JSON responses for the test query.
+2. **ScoreSummary Math Update**: Addressed an edge-case logic fallback in `ScoreSummary.tsx`. Updated it to explicitly evaluate `totalWeight === 0` and correctly output "N/A" labeled "Unverified" when everything errors out, instead of rendering a confusing "0/100" score.
+3. **BYOK Error Translator Hardening**: Discovered that Gemini responds with HTTP 400 for bad keys (`API_KEY_INVALID`). Correctly scoped `errorTranslator.ts` to strictly catch `api key not valid` and `api_key_invalid`, while safely allowing standard 400 bad-request errors to bypass the BYOK warning and fall into the catch-all.
+4. **Mobile Layout Proof**: Enforced a programmatic 375x812 viewport test against production and verified the computed CSS `gridTemplateColumns: 327px` for the CategoryCard results grid, confirming it robustly collapsed to a single column responsive layout.
+5. **Keyboard Accessibility**: Handled missing visual keyboard focus on the global settings gear. Added `focus-visible` ring Tailwind modifiers, and subsequently confirmed `boxShadow` explicitly applied the brass ring dynamically on programmatic tab.
+6. **Project Complete**: Evaluated that TAKEN matches its design constraints. The final `TODO.md` checklist item was checked off and the fix pushed to origin. TAKEN is finished.
