@@ -14,7 +14,7 @@ function Header() {
     <div className="relative text-center mb-16 space-y-4">
       <button 
         onClick={() => setSettingsOpen(true)}
-        className="absolute top-0 right-0 p-2 text-paper/70 hover:text-paper hover:bg-white/10 rounded-full transition-colors"
+        className="absolute top-0 right-0 p-2 text-paper/70 hover:text-paper hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brass focus-visible:ring-offset-2 focus-visible:ring-offset-[#1C1B19] rounded-full transition-colors"
         aria-label="Settings"
       >
         <Settings className="w-6 h-6" />

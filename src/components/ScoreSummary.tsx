@@ -87,12 +87,15 @@ export function ScoreSummary({ results, isChecking }: ScoreSummaryProps) {
                   fill="transparent" 
                   strokeDasharray={251.2} 
                   strokeDashoffset={251.2 - (251.2 * rawScore) / 100}
-                  className={`${isLoading ? 'text-ink/20' : (rawScore > 75 ? 'text-stamp-green' : rawScore > 40 ? 'text-brass' : 'text-stamp-red')} transition-all duration-1000 ease-out`} 
+                  className={`${isLoading ? 'text-ink/20' : (totalWeight === 0 ? 'text-stamp-gray' : rawScore > 75 ? 'text-stamp-green' : rawScore > 40 ? 'text-brass' : 'text-stamp-red')} transition-all duration-1000 ease-out`} 
                 />
               </svg>
-              <span className="absolute text-4xl font-fraunces font-black text-ink">
-                {isLoading ? '--' : rawScore}
+              <span className={`absolute ${totalWeight === 0 && !isLoading ? 'text-4xl' : 'text-5xl'} font-black font-fraunces text-ink`}>
+                {totalWeight === 0 && !isLoading ? 'N/A' : rawScore}
               </span>
+            </div>
+            <div className="mt-2 text-xs font-ibm-plex-mono text-ink/50 uppercase tracking-widest font-bold">
+              {totalWeight === 0 && !isLoading ? 'Unverified' : 'Score'}
             </div>
           </div>
         </div>

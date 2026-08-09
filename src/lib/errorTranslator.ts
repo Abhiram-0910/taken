@@ -118,7 +118,13 @@ export function translateError(rawError: string | null | undefined): TranslatedE
   }
 
   // 8. BYOK Provider Errors
-  if (errorLower.includes('[api error 401]') || errorLower.includes('[api error 403]')) {
+  if (
+    errorLower.includes('[api error 401]') || 
+    errorLower.includes('[api error 403]') ||
+    errorLower.includes('api key not valid') ||
+    errorLower.includes('gemini api error 400') ||
+    errorLower.includes('[api error 400]')
+  ) {
     return {
       message: "Your API key was rejected. This result is excluded from your overall score.",
       nextAction: "Please verify your key is correct, active, and has available billing credits."
