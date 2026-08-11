@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Fraunces, Archivo, IBM_Plex_Mono } from "next/font/google";
 import "./globals.css";
+export const dynamic = 'force-dynamic';
 
 const fraunces = Fraunces({
   variable: "--font-fraunces",

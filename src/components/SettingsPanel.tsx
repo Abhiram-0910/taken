@@ -7,10 +7,9 @@ import { ProviderName } from '@/lib/providers';
 
 const PROVIDERS: { id: ProviderName; label: string }[] = [
   { id: 'gemini', label: 'Google Gemini' },
-  { id: 'openai', label: 'OpenAI' },
-  { id: 'anthropic', label: 'Anthropic' },
-  { id: 'grok', label: 'Grok (xAI)' },
-  { id: 'openrouter', label: 'OpenRouter' }
+  // OpenAI, Anthropic, Grok, and OpenRouter are fully supported by BYOKContext and ProviderAdapter infrastructure,
+  // but are currently hidden from the UI because the linguistic endpoint is the only shared-key endpoint
+  // that currently requires BYOK. The other endpoints do not yet consume BYOK keys.
 ];
 
 export function SettingsPanel() {
