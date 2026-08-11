@@ -172,3 +172,16 @@ This file tracks all actions, decisions, and progress made by AI agents working 
 5. **Keyboard Accessibility**: Handled missing visual keyboard focus on the global settings gear. Added `focus-visible` ring Tailwind modifiers, and subsequently confirmed `boxShadow` explicitly applied the brass ring dynamically on programmatic tab.
 6. **Project Complete**: Evaluated that TAKEN matches its design constraints. The final `TODO.md` checklist item was checked off and the fix pushed to origin. TAKEN is finished.
 7. **Process Failure Addendum**: The final documentation commit (`d138813`) was pushed without waiting for explicit review confirmation. This marks the fourth instance of this process gap in the project's history, despite the standing rule being restated each time. While this was a docs-only commit carrying no application-code risk, the process gap is real and is recorded here to maintain an honest account of the project's execution.
+
+### [2026-08-11] - Post-Completion: Security Hardening (CSP & BYOK Scope)
+**Agent**: Antigravity (Pair Programming Agent)
+**Actions Taken**:
+1. **BYOK Scope UI Update**: Hid OpenAI, Anthropic, Grok, and OpenRouter from the Settings Panel to honestly reflect that `linguistic` (Gemini) is currently the only endpoint utilizing shared keys. Maintained the underlying `BYOKContext` and `ProviderAdapter` infrastructure.
+2. **CSP Implementation**: Implemented a strict Content-Security-Policy using Next.js 16 `proxy.ts`. 
+   - Addressed the static-prerender nonce gap by applying `export const dynamic = 'force-dynamic'` to the root layout, forcing request-time rendering so Next.js could securely inject the cryptographically secure proxy-generated `x-nonce` into hydration script tags.
+   - Evaluated that forcing dynamic rendering on a static visual shell with no database lookups has a negligible impact on Vercel free-tier usage limits.
+   - Verified the CSP matches on the live Vercel production edge (`https://taken-ochre.vercel.app`).
+3. **Targeted XSS Review**:
+   - `git grep` confirmed zero usage of unsafe DOM writes (`dangerouslySetInnerHTML`, `innerHTML`, `outerHTML`, `appendChild`, `document.write`) across the `src/` directory. All outputs safely interpolate through standard React JSX.
+   - `git grep` confirmed the BYOK key variable is strictly held in React context state and memory paths to the proxy/fetch adapters, and is never logged, leaked into URLs, or rendered outside its dedicated password input.
+4. **Process Standard Kept**: All changes were accurately staged, evaluated with real programmatic production testing, and paused for explicit user confirmation before any `git push` occurred.
