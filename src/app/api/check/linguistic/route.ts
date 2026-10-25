@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cacheGet, cacheSet, redis } from "@/lib/redis";
-import { GoogleGenAI, Type } from "@google/genai";
+import { callGemini } from "@/lib/linguistic";
 
 export const runtime = "edge";
 
-const TIMEOUT_MS = 5000;
 const GLOBAL_DAILY_LIMIT = 500; // max gemini calls per day
 const IP_HOURLY_LIMIT = 10; // max calls per IP per hour
 
@@ -22,6 +21,7 @@ export async function GET(req: NextRequest) {
         details: { findings: [] },
         disclaimer: "Not legal advice. Shown for informational risk screening only.",
         error: "Missing required query parameter 'name'",
+        errorCode: "INVALID_REQUEST",
       },
       { status: 400 }
     );
@@ -39,6 +39,7 @@ export async function GET(req: NextRequest) {
         details: { findings: [] },
         disclaimer: "Not legal advice. Shown for informational risk screening only.",
         error: "Invalid query name after normalization",
+        errorCode: "INVALID_REQUEST",
       },
       { status: 400 }
     );
@@ -61,25 +62,21 @@ export async function GET(req: NextRequest) {
   const globalKey = `quota:linguistic:daily:${dateStr}`;
   const ipKey = `quota:linguistic:ip:${ip}`;
 
+  let globalCount = 0;
+  let ipCount = 0;
+
   try {
     if (!redis) {
       throw new Error("Upstash Redis client not initialized");
     }
 
-    const [globalCount, ipCount] = await Promise.all([
+    [globalCount, ipCount] = await Promise.all([
       redis.incr(globalKey),
-      redis.incr(ipKey)
+      redis.incr(ipKey),
     ]);
 
     if (globalCount === 1) await redis.expire(globalKey, 86400);
     if (ipCount === 1) await redis.expire(ipKey, 3600);
-
-    if (globalCount > GLOBAL_DAILY_LIMIT) {
-      throw new Error(`Global daily quota exceeded for linguistic checks (Key: ${globalKey})`);
-    }
-    if (ipCount > IP_HOURLY_LIMIT) {
-      throw new Error("IP hourly rate limit exceeded");
-    }
   } catch (err: any) {
     return NextResponse.json({
       category: "linguistic",
@@ -89,7 +86,36 @@ export async function GET(req: NextRequest) {
       cached: false,
       details: { findings: [] },
       disclaimer: "Not legal advice. Shown for informational risk screening only.",
-      error: `Rate limit check failed or exceeded: ${err.message}`
+      error: `Rate limit check failed or exceeded: ${err.message}`,
+      errorCode: "RATE_LIMIT_STORE_UNAVAILABLE",
+    });
+  }
+
+  if (globalCount > GLOBAL_DAILY_LIMIT) {
+    return NextResponse.json({
+      category: "linguistic",
+      query: normalizedName,
+      status: "unverified",
+      confidence: 0,
+      cached: false,
+      details: { findings: [] },
+      disclaimer: "Not legal advice. Shown for informational risk screening only.",
+      error: `Rate limit check failed or exceeded: Global daily quota exceeded for linguistic checks (Key: ${globalKey})`,
+      errorCode: "QUOTA_EXHAUSTED_SHARED",
+    });
+  }
+
+  if (ipCount > IP_HOURLY_LIMIT) {
+    return NextResponse.json({
+      category: "linguistic",
+      query: normalizedName,
+      status: "unverified",
+      confidence: 0,
+      cached: false,
+      details: { findings: [] },
+      disclaimer: "Not legal advice. Shown for informational risk screening only.",
+      error: "Rate limit check failed or exceeded: IP hourly rate limit exceeded",
+      errorCode: "QUOTA_EXHAUSTED_IP",
     });
   }
 
@@ -104,112 +130,29 @@ export async function GET(req: NextRequest) {
       cached: false,
       details: { findings: [] },
       disclaimer: "Not legal advice. Shown for informational risk screening only.",
-      error: "Missing GEMINI_API_KEY environment variable"
+      error: "Missing GEMINI_API_KEY environment variable",
+      errorCode: "MISSING_CONFIG",
     });
   }
 
-  // TODO(TECH-DEBT): The prompt and response schema below are duplicated in 
-  // src/lib/providers/index.ts for direct client-side BYOK calls. 
-  // If this schema changes, it MUST be updated in both places to prevent BYOK users 
-  // from getting a different structural result than shared-key users.
-  const prompt = `Analyze the term "${normalizedName}" for offensive, vulgar, or heavily negative associations in Spanish, French, German, Mandarin, Hindi, and Arabic. Return "clear" if there are no concerns, or "flagged" if there are issues, along with the findings. Provide a confidence score from 0.0 to 1.0.`;
+  const result = await callGemini(apiKey, normalizedName);
 
-  const responseSchema = {
-    type: Type.OBJECT,
-    properties: {
-      status: {
-        type: Type.STRING,
-        description: "Must be exactly 'clear' or 'flagged'",
-      },
-      confidence: {
-        type: Type.NUMBER,
-        description: "Confidence score from 0.0 to 1.0 about whether this is a genuine linguistic risk or clear",
-      },
-      findings: {
-        type: Type.ARRAY,
-        description: "List of concerns found. Empty array if status is 'clear'.",
-        items: {
-          type: Type.OBJECT,
-          properties: {
-            language: {
-              type: Type.STRING,
-              description: "The language where the concern was found",
-            },
-            concern: {
-              type: Type.STRING,
-              description: "Description of the offensive or negative meaning",
-            },
-            severity: {
-              type: Type.STRING,
-              description: "Must be exactly 'low', 'medium', or 'high'",
-            },
-          },
-          required: ["language", "concern", "severity"],
-        },
-      },
-    },
-    required: ["status", "confidence", "findings"],
-  };
-
-  const ai = new GoogleGenAI({ apiKey });
-
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), TIMEOUT_MS);
-
-  try {
-    const result = await ai.models.generateContent({
-      model: "gemini-2.0-flash-lite-001",
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: responseSchema,
-        temperature: 0,
-      }
-    });
-    
-    clearTimeout(timeoutId);
-
-    const content = result.text;
-    if (!content) {
-       throw new Error("Empty response from Gemini");
-    }
-    
-    // Log for test visibility
-    if (process.env.NODE_ENV !== "production") {
-      console.log(`[Gemini Raw Response for ${normalizedName}]:\n${content}`);
-    }
-    
-    // Parse JSON
-    let parsed: any;
-    try {
-      parsed = JSON.parse(content);
-    } catch (parseError) {
-      throw new Error("Failed to parse Gemini JSON response");
+  if (!result.ok) {
+    let errorMessage = "Linguistic check failed.";
+    if (result.errorCode === "TIMEOUT") {
+      errorMessage = "Timeout of 8000ms exceeded";
+    } else if (result.errorCode === "QUOTA_EXHAUSTED") {
+      errorMessage = "Service quota exceeded. Please try again later.";
+    } else if (result.errorCode === "AUTH_FAILED") {
+      errorMessage = "Linguistic analysis service is misconfigured.";
+    } else if (result.errorCode === "MODEL_UNAVAILABLE") {
+      errorMessage = "Linguistic analysis service is currently unavailable.";
+    } else if (result.errorCode === "UPSTREAM_ERROR") {
+      errorMessage = "Linguistic check failed due to an upstream service error.";
+    } else if (result.errorCode === "AI_MALFORMED_OUTPUT") {
+      errorMessage = "Linguistic check failed due to invalid output format.";
     }
 
-    const isFlagged = parsed.status === "flagged" && parsed.findings && parsed.findings.length > 0;
-    const finalStatus = isFlagged ? "flagged" : "clear";
-    const confidence = parsed.confidence ?? 0.8;
-
-    const responseBody = {
-      category: "linguistic",
-      query: normalizedName,
-      status: finalStatus,
-      confidence,
-      cached: false,
-      details: {
-        findings: parsed.findings || []
-      },
-      disclaimer: "Not legal advice. Shown for informational risk screening only.",
-      error: null
-    };
-
-    // Cache success response
-    await cacheSet("linguistic", normalizedName, responseBody, 3600);
-    return NextResponse.json(responseBody);
-
-  } catch (err: any) {
-    clearTimeout(timeoutId);
     return NextResponse.json({
       category: "linguistic",
       query: normalizedName,
@@ -218,7 +161,25 @@ export async function GET(req: NextRequest) {
       cached: false,
       details: { findings: [] },
       disclaimer: "Not legal advice. Shown for informational risk screening only.",
-      error: err.name === "AbortError" ? `Timeout of ${TIMEOUT_MS}ms exceeded` : err.message
+      error: errorMessage,
+      errorCode: result.errorCode,
     });
   }
+
+  const responseBody = {
+    category: "linguistic",
+    query: normalizedName,
+    status: result.value.status,
+    confidence: result.value.confidence,
+    cached: false,
+    details: {
+      findings: result.value.findings,
+    },
+    disclaimer: "Not legal advice. Shown for informational risk screening only.",
+    error: null,
+  };
+
+  // Cache success response
+  await cacheSet("linguistic", normalizedName, responseBody, 3600);
+  return NextResponse.json(responseBody);
 }

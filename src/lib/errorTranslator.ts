@@ -7,6 +7,52 @@ export interface TranslatedError {
 export function translateError(rawError: string | null | undefined): TranslatedError | null {
   if (!rawError) return null;
 
+  const trimmed = rawError.trim();
+
+  // Exact BYOK error codes thrown by ProviderAdapter.checkLinguistic
+  if (trimmed === 'AUTH_FAILED') {
+    return {
+      message: "Your Gemini key was rejected; check it in AI Studio",
+      nextAction: "Please verify your API key in the settings panel.",
+      actionType: 'openSettings'
+    };
+  }
+
+  if (trimmed === 'QUOTA_EXHAUSTED') {
+    return {
+      message: "Your own Gemini key's quota is used up; check AI Studio",
+      nextAction: "Check your quota or billing status in Google AI Studio."
+    };
+  }
+
+  if (trimmed === 'MODEL_UNAVAILABLE') {
+    return {
+      message: "The requested Gemini model is currently unavailable.",
+      nextAction: "Google may be updating models. Please try again later."
+    };
+  }
+
+  if (trimmed === 'UPSTREAM_ERROR') {
+    return {
+      message: "Unable to reach the Gemini API with your key.",
+      nextAction: "The provider is experiencing downtime or errors. Please try again later."
+    };
+  }
+
+  if (trimmed === 'AI_MALFORMED_OUTPUT') {
+    return {
+      message: "The AI returned an invalid or malformed response.",
+      nextAction: "Please try searching again."
+    };
+  }
+
+  if (trimmed === 'TIMEOUT') {
+    return {
+      message: "The request to Gemini timed out.",
+      nextAction: "The provider took too long to respond. Please try again in a few moments."
+    };
+  }
+
   const errorLower = rawError.toLowerCase();
 
   // 1. Missing required query parameter

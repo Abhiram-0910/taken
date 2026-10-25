@@ -3,13 +3,90 @@ import { Redis } from "@upstash/redis";
 const redisUrl = process.env.UPSTASH_REDIS_REST_URL;
 const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN;
 
-export const redis =
+// Module-level breaker state
+let consecutiveFailures = 0;
+let circuitOpenUntil = 0;
+let isProbing = false;
+
+function getErrorCode(err: unknown): string {
+  if (err instanceof Error) {
+    if (err.message === "REDIS_TIMEOUT") return "REDIS_TIMEOUT";
+    if (err.message === "REDIS_CIRCUIT_OPEN") return "REDIS_CIRCUIT_OPEN";
+    return (err as any).code || err.name || "REDIS_ERROR";
+  }
+  return "REDIS_UNKNOWN_ERROR";
+}
+
+async function executeWithTimeout<T>(op: () => Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error("REDIS_TIMEOUT"));
+    }, 1500);
+  });
+
+  try {
+    return await Promise.race([op(), timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function runRedisOp<T>(op: () => Promise<T>): Promise<T> {
+  const now = Date.now();
+
+  if (circuitOpenUntil > 0) {
+    if (now < circuitOpenUntil) {
+      throw new Error("REDIS_CIRCUIT_OPEN");
+    }
+    // Cooldown expired: allow one probe request (half-open)
+    if (isProbing) {
+      throw new Error("REDIS_CIRCUIT_OPEN");
+    }
+    isProbing = true;
+  }
+
+  try {
+    const result = await executeWithTimeout(op);
+    // Success: reset breaker state
+    consecutiveFailures = 0;
+    circuitOpenUntil = 0;
+    isProbing = false;
+    return result;
+  } catch (err) {
+    isProbing = false;
+    consecutiveFailures++;
+    if (consecutiveFailures >= 3) {
+      circuitOpenUntil = Date.now() + 30000;
+    }
+    const code = getErrorCode(err);
+    console.warn("[Redis Error]", code);
+    throw err;
+  }
+}
+
+const rawRedis =
   redisUrl && redisToken
     ? new Redis({
         url: redisUrl,
         token: redisToken,
+        retry: { retries: 0 },
       })
     : null;
+
+export const redis = rawRedis
+  ? new Proxy(rawRedis, {
+      get(target, prop, receiver) {
+        const orig = Reflect.get(target, prop, receiver);
+        if (typeof orig === "function") {
+          return (...args: any[]) => {
+            return runRedisOp(() => orig.apply(target, args));
+          };
+        }
+        return orig;
+      },
+    })
+  : null;
 
 // In-memory fallback cache for local dev when Upstash env vars are not set
 const memoryCache = new Map<string, { value: any; expiresAt: number }>();
@@ -28,18 +105,22 @@ export async function cacheGet<T>(
     try {
       const cached = await redis.get<T>(key);
       if (cached) return cached;
-    } catch (error) {
-      console.warn("[Redis Cache Get Error]", key, ":", error);
+    } catch {
+      // Failure is a cache miss, never throw
     }
   }
 
   // Memory fallback if Redis unavailable or missing env
-  const item = memoryCache.get(key);
-  if (item) {
-    if (Date.now() < item.expiresAt) {
-      return item.value as T;
+  try {
+    const item = memoryCache.get(key);
+    if (item) {
+      if (Date.now() < item.expiresAt) {
+        return item.value as T;
+      }
+      memoryCache.delete(key);
     }
-    memoryCache.delete(key);
+  } catch {
+    // never throw
   }
 
   return null;
@@ -61,14 +142,18 @@ export async function cacheSet<T>(
     try {
       await redis.set(key, data, { ex: ttlSeconds });
       return;
-    } catch (error) {
-      console.warn("[Redis Cache Set Error]", key, ":", error);
+    } catch {
+      // Failure is a skipped write, never throw
     }
   }
 
   // Memory fallback
-  memoryCache.set(key, {
-    value: data,
-    expiresAt: Date.now() + ttlSeconds * 1000,
-  });
+  try {
+    memoryCache.set(key, {
+      value: data,
+      expiresAt: Date.now() + ttlSeconds * 1000,
+    });
+  } catch {
+    // never throw
+  }
 }
