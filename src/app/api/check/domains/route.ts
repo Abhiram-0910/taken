@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import net from "net";
 import { cacheGet, cacheSet } from "@/lib/redis";
+import { rateLimit, getClientIp } from "@/lib/rateLimit";
 
 export const runtime = "nodejs";
 
@@ -239,12 +240,47 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  if (normalizedName.length > 63) {
+    return NextResponse.json(
+      {
+        category: "domains",
+        query: normalizedName,
+        status: "unverified",
+        confidence: 0,
+        cached: false,
+        details: { domains: [] },
+        error: "Query name exceeds maximum length of 63 characters",
+        errorCode: "NAME_TOO_LONG",
+      },
+      { status: 400 }
+    );
+  }
+
   // Fix #3: Read from cache before RDAP/WHOIS calls
   if (!forceTimeout) {
     const cachedData = await cacheGet<any>("domains", normalizedName);
     if (cachedData) {
       return NextResponse.json({ ...cachedData, cached: true });
     }
+  }
+
+  const ip = getClientIp(req);
+  const rl = await rateLimit(`limit:domains:${ip}`, 30, 60);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      {
+        category: "domains",
+        query: normalizedName,
+        status: "unverified",
+        confidence: 0,
+        cached: false,
+        details: { domains: [] },
+        error: "Rate limit exceeded for this IP",
+        errorCode: "RATE_LIMITED_IP",
+        resetAt: new Date(rl.resetAt).toISOString(),
+      },
+      { status: 429 }
+    );
   }
 
   // Forced timeout testing route (development mode only)

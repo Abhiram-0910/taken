@@ -38,6 +38,22 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  if (normalizedName.length > 63) {
+    return NextResponse.json(
+      {
+        category: "trademark",
+        query: normalizedName,
+        status: "unverified",
+        confidence: null,
+        details: { searchUrl: null, note: "" },
+        disclaimer: "Not legal advice. Automated screening unavailable for this category.",
+        error: "Query name exceeds maximum length of 63 characters",
+        errorCode: "NAME_TOO_LONG",
+      },
+      { status: 400 }
+    );
+  }
+
   return NextResponse.json({
     category: "trademark",
     query: normalizedName,

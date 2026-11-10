@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cacheGet, cacheSet } from "@/lib/redis";
+import { rateLimit, getClientIp } from "@/lib/rateLimit";
 
 export const runtime = "nodejs";
 
@@ -44,11 +45,46 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  if (normalizedName.length > 63) {
+    return NextResponse.json(
+      {
+        category: "playstore",
+        query: normalizedName,
+        status: "unverified",
+        confidence: 0,
+        cached: false,
+        details: { matches: [] },
+        error: "Query name exceeds maximum length of 63 characters",
+        errorCode: "NAME_TOO_LONG",
+      },
+      { status: 400 }
+    );
+  }
+
   if (!forceTimeout) {
     const cachedData = await cacheGet<any>("playstore", normalizedName);
     if (cachedData) {
       return NextResponse.json({ ...cachedData, cached: true });
     }
+  }
+
+  const ip = getClientIp(req);
+  const rl = await rateLimit(`limit:playstore:${ip}`, 30, 60);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      {
+        category: "playstore",
+        query: normalizedName,
+        status: "unverified",
+        confidence: 0,
+        cached: false,
+        details: { matches: [] },
+        error: "Rate limit exceeded for this IP",
+        errorCode: "RATE_LIMITED_IP",
+        resetAt: new Date(rl.resetAt).toISOString(),
+      },
+      { status: 429 }
+    );
   }
 
   if (forceTimeout) {

@@ -159,7 +159,8 @@ export function validateLinguistic(raw: unknown): ValidationResult {
 
 export async function callGemini(
   apiKey: string,
-  name: string
+  name: string,
+  options?: { models?: readonly string[] | string[] }
 ): Promise<CallGeminiResult> {
   const prompt = buildLinguisticPrompt(name);
   const body = JSON.stringify({
@@ -176,7 +177,12 @@ export async function callGemini(
     },
   });
 
-  for (const model of LINGUISTIC_MODELS) {
+  const modelsToTry =
+    options?.models && options.models.length > 0
+      ? options.models
+      : LINGUISTIC_MODELS;
+
+  for (const model of modelsToTry) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 8000);
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;

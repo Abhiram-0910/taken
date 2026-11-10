@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cacheGet, cacheSet } from "@/lib/redis";
+import { rateLimit, getClientIp } from "@/lib/rateLimit";
 
 export const runtime = "edge";
 
@@ -44,11 +45,46 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  if (normalizedName.length > 63) {
+    return NextResponse.json(
+      {
+        category: "github",
+        query: normalizedName,
+        status: "unverified",
+        confidence: 0,
+        cached: false,
+        details: { userTaken: false, repoMatches: [] },
+        error: "Query name exceeds maximum length of 63 characters",
+        errorCode: "NAME_TOO_LONG",
+      },
+      { status: 400 }
+    );
+  }
+
   if (!forceTimeout) {
     const cachedData = await cacheGet<any>("github", normalizedName);
     if (cachedData) {
       return NextResponse.json({ ...cachedData, cached: true });
     }
+  }
+
+  const ip = getClientIp(req);
+  const rl = await rateLimit(`limit:github:${ip}`, 30, 60);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      {
+        category: "github",
+        query: normalizedName,
+        status: "unverified",
+        confidence: 0,
+        cached: false,
+        details: { userTaken: false, repoMatches: [] },
+        error: "Rate limit exceeded for this IP",
+        errorCode: "RATE_LIMITED_IP",
+        resetAt: new Date(rl.resetAt).toISOString(),
+      },
+      { status: 429 }
+    );
   }
 
   if (forceTimeout) {
@@ -73,6 +109,7 @@ export async function GET(req: NextRequest) {
       cached: false,
       details: { userTaken: false, repoMatches: [] },
       error: "Missing GITHUB_PAT environment variable",
+      errorCode: "SERVER_CREDENTIAL_INVALID",
     });
   }
 
@@ -93,7 +130,21 @@ export async function GET(req: NextRequest) {
 
     clearTimeout(timeoutId);
 
-    // If rate limited or API error, we should return unverified
+    // If GitHub returns 401 or 403 (invalid credential), return unverified with SERVER_CREDENTIAL_INVALID
+    if (userRes.status === 401 || userRes.status === 403 || repoRes.status === 401 || repoRes.status === 403) {
+      return NextResponse.json({
+        category: "github",
+        query: normalizedName,
+        status: "unverified",
+        confidence: 0.0,
+        cached: false,
+        details: { userTaken: false, repoMatches: [] },
+        error: "Missing GITHUB_PAT environment variable or invalid credential",
+        errorCode: "SERVER_CREDENTIAL_INVALID",
+      });
+    }
+
+    // If rate limited or other API error, we should return unverified
     if (!userRes.ok && userRes.status !== 404) {
       throw new Error(`GitHub User API error: ${userRes.status}`);
     }

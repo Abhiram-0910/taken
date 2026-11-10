@@ -1,5 +1,5 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { redis } from '@/lib/redis';
+import { NextRequest } from 'next/server';
+import { rateLimit, getClientIp } from '@/lib/rateLimit';
 
 export const runtime = 'edge';
 
@@ -36,24 +36,15 @@ async function proxyOpenAI(req: NextRequest, params: { path: string[] }) {
   }
   
   // Rate Limiting (fail open if Redis fails, to not block legit users if our cache goes down)
-  const ip = req.headers.get("x-forwarded-for") || "unknown";
+  const ip = getClientIp(req);
   const ipKey = `quota:proxy:openai:ip:${ip}`;
 
-  try {
-    if (redis) {
-      const ipCount = await redis.incr(ipKey);
-      if (ipCount === 1) await redis.expire(ipKey, 3600); // 1 hour
-
-      if (ipCount > IP_HOURLY_LIMIT) {
-        return new Response(JSON.stringify({ error: 'Proxy rate limit exceeded for this IP' }), {
-          status: 429,
-          headers: { 'Content-Type': 'application/json' }
-        });
-      }
-    }
-  } catch (err: any) {
-    console.warn(`[Proxy Redis Rate Limit Error] ${err.message}`);
-    // Fail open: continue if Redis is down
+  const rl = await rateLimit(ipKey, IP_HOURLY_LIMIT, 3600);
+  if (!rl.allowed) {
+    return new Response(JSON.stringify({ error: 'Proxy rate limit exceeded for this IP' }), {
+      status: 429,
+      headers: { 'Content-Type': 'application/json' }
+    });
   }
 
   // Construct the exact OpenAI URL based on the route
@@ -74,7 +65,22 @@ async function proxyOpenAI(req: NextRequest, params: { path: string[] }) {
   };
 
   if (req.method !== 'GET' && req.method !== 'HEAD') {
-    options.body = await req.arrayBuffer();
+    const contentLength = req.headers.get('content-length');
+    if (contentLength && parseInt(contentLength, 10) > 1024 * 1024) {
+      return new Response(JSON.stringify({ error: 'Payload Too Large' }), {
+        status: 413,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
+    const bodyBuffer = await req.arrayBuffer();
+    if (bodyBuffer.byteLength > 1024 * 1024) {
+      return new Response(JSON.stringify({ error: 'Payload Too Large' }), {
+        status: 413,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    options.body = bodyBuffer;
   }
 
   try {

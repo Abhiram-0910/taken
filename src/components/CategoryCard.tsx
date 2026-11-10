@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { EndpointState } from '@/hooks/useCheckAvailability';
-import { CheckCircle2, XCircle, AlertTriangle, Loader2, ExternalLink, Settings } from 'lucide-react';
+import { CheckCircle2, XCircle, AlertTriangle, Loader2, ExternalLink, Settings, RotateCcw } from 'lucide-react';
 import { translateError } from '@/lib/errorTranslator';
 import { useBYOK } from './BYOKContext';
 
@@ -9,8 +9,42 @@ interface CategoryCardProps {
   state: EndpointState;
 }
 
+function useCountdown(resetAt?: string | number | null) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!resetAt) return;
+    const timer = setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resetAt]);
+
+  if (!resetAt) {
+    return { formatted: null, isZero: false, secondsLeft: null };
+  }
+
+  const target = typeof resetAt === 'number' ? resetAt : new Date(resetAt).getTime();
+  if (isNaN(target) || target <= 0) {
+    return { formatted: null, isZero: false, secondsLeft: null };
+  }
+
+  const secondsLeft = Math.max(0, Math.ceil((target - now) / 1000));
+  const mins = Math.floor(secondsLeft / 60);
+  const secs = secondsLeft % 60;
+  const formatted = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+
+  return {
+    formatted,
+    isZero: secondsLeft <= 0,
+    secondsLeft,
+  };
+}
+
 export function CategoryCard({ category, state }: CategoryCardProps) {
   const { setSettingsOpen } = useBYOK();
+  const resetAt = state.data?.resetAt;
+  const { formatted: countdown, isZero } = useCountdown(resetAt);
 
   const formatCategory = (cat: string) => {
     switch(cat) {
@@ -130,12 +164,28 @@ export function CategoryCard({ category, state }: CategoryCardProps) {
 
             {/* Fallback for unverified */}
             {state.data.status === 'unverified' && (() => {
-              const translatedError = translateError(state.error || state.data.error);
+              const errorCode = state.data?.errorCode;
+              const source = state.data?.source;
+              const translatedError = translateError(
+                state.error || state.data.error,
+                errorCode,
+                resetAt,
+                countdown,
+                source
+              );
               return (
                 <div className="space-y-3 border-t border-[#e5dfd3] pt-3 mt-3">
                   <p className="text-stamp-red font-bold font-archivo">{translatedError?.message}</p>
                   
-                  {translatedError?.actionType === 'openSettings' ? (
+                  {isZero && state.retry ? (
+                    <button
+                      onClick={() => state.retry?.()}
+                      className="inline-flex items-center gap-2 text-xs font-archivo text-brass hover:text-[#c29d63] transition-colors bg-brass/10 hover:bg-brass/20 px-3 py-1.5 rounded-sm uppercase tracking-wide font-bold"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Retry Check
+                    </button>
+                  ) : translatedError?.actionType === 'openSettings' ? (
                     <button 
                       onClick={() => setSettingsOpen(true)}
                       className="inline-flex items-center gap-2 text-xs font-archivo text-brass hover:text-[#c29d63] transition-colors bg-brass/10 hover:bg-brass/20 px-3 py-1.5 rounded-sm uppercase tracking-wide font-bold"

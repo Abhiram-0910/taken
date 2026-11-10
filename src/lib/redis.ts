@@ -91,15 +91,20 @@ export const redis = rawRedis
 // In-memory fallback cache for local dev when Upstash env vars are not set
 const memoryCache = new Map<string, { value: any; expiresAt: number }>();
 
+export function prefixKey(key: string): string {
+  const envPrefix = `${process.env.VERCEL_ENV ?? "local"}:`;
+  return key.startsWith(envPrefix) ? key : `${envPrefix}${key}`;
+}
+
 /**
  * Retrieve cached check result from Upstash Redis (or memory fallback).
- * Key format: cache:{endpoint}:{normalizedName}
+ * Key format: {env}:cache:{endpoint}:{normalizedName}
  */
 export async function cacheGet<T>(
   endpoint: string,
   normalizedName: string
 ): Promise<T | null> {
-  const key = `cache:${endpoint}:${normalizedName}`;
+  const key = prefixKey(`cache:${endpoint}:${normalizedName}`);
 
   if (redis) {
     try {
@@ -128,7 +133,7 @@ export async function cacheGet<T>(
 
 /**
  * Store check result in Upstash Redis (or memory fallback) with TTL.
- * Key format: cache:{endpoint}:{normalizedName}
+ * Key format: {env}:cache:{endpoint}:{normalizedName}
  */
 export async function cacheSet<T>(
   endpoint: string,
@@ -136,7 +141,7 @@ export async function cacheSet<T>(
   data: T,
   ttlSeconds: number = 3600
 ): Promise<void> {
-  const key = `cache:${endpoint}:${normalizedName}`;
+  const key = prefixKey(`cache:${endpoint}:${normalizedName}`);
 
   if (redis) {
     try {
