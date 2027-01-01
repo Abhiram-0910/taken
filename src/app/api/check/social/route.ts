@@ -9,13 +9,13 @@ const TIMEOUT_MS = 3000;
 interface SocialCheckResult {
   platform: string;
   url: string;
-  status: "available" | "taken" | "unverified";
+  status: "available" | "taken" | "unverified" | "manual_check_required";
   confidence: number;
   error: string | null;
 }
 
 /**
- * Check GitHub via HTTP HEAD
+ * Check GitHub via API if GITHUB_PAT is present, fallback to HTTP HEAD
  */
 async function checkGitHub(normalizedName: string, remainingTimeMs: number): Promise<SocialCheckResult> {
   const url = `https://github.com/${normalizedName}`;
@@ -23,6 +23,22 @@ async function checkGitHub(normalizedName: string, remainingTimeMs: number): Pro
   const timeoutId = setTimeout(() => controller.abort(), remainingTimeMs);
 
   try {
+    const pat = process.env.GITHUB_PAT;
+    if (pat) {
+      const res = await fetch(`https://api.github.com/users/${encodeURIComponent(normalizedName)}`, {
+        signal: controller.signal,
+        headers: {
+          "Accept": "application/vnd.github.v3+json",
+          "User-Agent": "TAKEN-Brand-Checker",
+          "Authorization": `token ${pat}`,
+        },
+      });
+      clearTimeout(timeoutId);
+      if (res.status === 200) return { platform: "github", url, status: "taken", confidence: 0.9, error: null };
+      if (res.status === 404) return { platform: "github", url, status: "available", confidence: 0.9, error: null };
+      return { platform: "github", url, status: "unverified", confidence: 0, error: `HTTP ${res.status}` };
+    }
+
     const res = await fetch(url, { 
       method: "HEAD", 
       signal: controller.signal,
@@ -34,47 +50,24 @@ async function checkGitHub(normalizedName: string, remainingTimeMs: number): Pro
     if (res.status === 404) return { platform: "github", url, status: "available", confidence: 0.9, error: null };
     
     return { platform: "github", url, status: "unverified", confidence: 0, error: `HTTP ${res.status}` };
-  } catch (err: any) {
+  } catch (err: unknown) {
     clearTimeout(timeoutId);
-    return { platform: "github", url, status: "unverified", confidence: 0, error: err.name === "AbortError" ? "Timeout" : err.message };
+    const errorMsg = err instanceof Error ? (err.name === "AbortError" ? "Timeout" : err.message) : String(err);
+    return { platform: "github", url, status: "unverified", confidence: 0, error: errorMsg };
   }
 }
 
 /**
- * Check Instagram via HTTP GET and title parsing
+ * Check Instagram — per A2, Instagram is always manual_check_required
  */
-async function checkInstagram(normalizedName: string, remainingTimeMs: number): Promise<SocialCheckResult> {
-  const url = `https://www.instagram.com/${normalizedName}/`;
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), remainingTimeMs);
-
-  try {
-    const res = await fetch(url, { 
-      signal: controller.signal,
-      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" }
-    });
-    const text = await res.text();
-    clearTimeout(timeoutId);
-
-    const titleMatch = text.match(/<title>(.*?)<\/title>/);
-    const title = titleMatch ? titleMatch[1] : "";
-
-    // An exact match for "Instagram" means we hit the login wall (or a soft block).
-    if (title === "Instagram") {
-      return { platform: "instagram", url, status: "unverified", confidence: 0, error: "Login wall / rate limited" };
-    }
-    if (title.includes("Page Not Found")) {
-      return { platform: "instagram", url, status: "available", confidence: 0.7, error: null };
-    }
-    if (title.toLowerCase().includes(normalizedName.toLowerCase()) || title.includes("Instagram photos and videos")) {
-       return { platform: "instagram", url, status: "taken", confidence: 0.8, error: null };
-    }
-
-    return { platform: "instagram", url, status: "unverified", confidence: 0, error: "Unrecognized title pattern" };
-  } catch (err: any) {
-    clearTimeout(timeoutId);
-    return { platform: "instagram", url, status: "unverified", confidence: 0, error: err.name === "AbortError" ? "Timeout" : err.message };
-  }
+function getInstagramResult(normalizedName: string): SocialCheckResult {
+  return {
+    platform: "instagram",
+    url: `https://www.instagram.com/${normalizedName}/`,
+    status: "manual_check_required",
+    confidence: 0,
+    error: null,
+  };
 }
 
 /**
@@ -99,9 +92,10 @@ async function checkX(normalizedName: string, remainingTimeMs: number): Promise<
     if (res.status === 404) return { platform: "x", url, status: "available", confidence: 0.6, error: null };
     
     return { platform: "x", url, status: "unverified", confidence: 0, error: `HTTP ${res.status}` };
-  } catch (err: any) {
+  } catch (err: unknown) {
     clearTimeout(timeoutId);
-    return { platform: "x", url, status: "unverified", confidence: 0, error: err.name === "AbortError" ? "Timeout" : err.message };
+    const errorMsg = err instanceof Error ? (err.name === "AbortError" ? "Timeout" : err.message) : String(err);
+    return { platform: "x", url, status: "unverified", confidence: 0, error: errorMsg };
   }
 }
 
@@ -145,7 +139,7 @@ export async function GET(req: NextRequest) {
   }
 
   if (!forceTimeout) {
-    const cachedData = await cacheGet<any>("social", normalizedName);
+    const cachedData = await cacheGet<Record<string, unknown>>("social", normalizedName);
     if (cachedData) {
       return NextResponse.json({ ...cachedData, cached: true });
     }
@@ -181,9 +175,9 @@ export async function GET(req: NextRequest) {
         social: ["github", "x", "instagram"].map((platform) => ({
           platform,
           url: platform === "instagram" ? `https://www.instagram.com/${normalizedName}/` : `https://${platform === "x" ? "x.com" : "github.com"}/${normalizedName}`,
-          status: "unverified",
+          status: platform === "instagram" ? "manual_check_required" : "unverified",
           confidence: 0,
-          error: `Forced timeout of ${TIMEOUT_MS}ms exceeded`,
+          error: platform === "instagram" ? null : `Forced timeout of ${TIMEOUT_MS}ms exceeded`,
         })),
       },
       error: `Timeout of ${TIMEOUT_MS}ms exceeded`,
@@ -193,27 +187,45 @@ export async function GET(req: NextRequest) {
   const startTime = Date.now();
   
   try {
-    const results = await Promise.all([
+    const [githubResult, xResult] = await Promise.all([
       checkGitHub(normalizedName, Math.max(100, TIMEOUT_MS - (Date.now() - startTime))),
       checkX(normalizedName, Math.max(100, TIMEOUT_MS - (Date.now() - startTime))),
-      checkInstagram(normalizedName, Math.max(100, TIMEOUT_MS - (Date.now() - startTime))),
     ]);
+    const instagramResult = getInstagramResult(normalizedName);
 
-    const hasErrorsOrUnverified = results.some((r) => r.status === "unverified" || r.error !== null);
-    const takenCount = results.filter((r) => r.status === "taken").length;
-    
-    // Aggregator bug fix: if ANY platform is taken, the brand name is functionally taken on social.
-    // We only call it "available" if ZERO are taken AND we didn't hit any unverified/error walls.
+    const results = [githubResult, xResult, instagramResult];
+
+    // A2 Social Trust Logic:
+    // - Instagram is ALWAYS manual_check_required (not counted in trusted calculation)
+    // - X is trusted per A1 results (all 3 taken -> taken, all 3 random -> available)
+    // - GitHub is trusted
+    // - Category status: any trusted platform taken -> taken; else all trusted available -> available; else unverified
+    // - confidence = min over trusted platforms
+    // - Never return available when no platform was verifiable
+
+    const trustedResults = [githubResult, xResult];
+
+    const trustedTaken = trustedResults.filter((r) => r.status === "taken");
+    const trustedVerifiable = trustedResults.filter((r) => r.status === "taken" || r.status === "available");
+
     let overallStatus: "available" | "taken" | "unverified" = "unverified";
-    
-    if (takenCount > 0) {
+
+    if (trustedTaken.length > 0) {
       overallStatus = "taken";
-    } else if (!hasErrorsOrUnverified) {
+    } else if (trustedResults.length > 0 && trustedResults.every((r) => r.status === "available")) {
       overallStatus = "available";
+    } else {
+      overallStatus = "unverified";
     }
 
-    const confidenceSum = results.reduce((sum, r) => sum + r.confidence, 0);
-    const overallConfidence = results.length > 0 ? confidenceSum / results.length : 0;
+    const overallConfidence =
+      trustedVerifiable.length > 0
+        ? Math.min(...trustedVerifiable.map((r) => r.confidence))
+        : 0;
+
+    const hasErrorsOrUnverified = trustedResults.some(
+      (r) => r.status === "unverified" || r.error !== null
+    );
 
     const responseBody = {
       category: "social",
@@ -230,7 +242,8 @@ export async function GET(req: NextRequest) {
     }
 
     return NextResponse.json(responseBody);
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const errorMsg = err instanceof Error ? err.message : String(err);
     return NextResponse.json({
       category: "social",
       query: normalizedName,
@@ -238,8 +251,7 @@ export async function GET(req: NextRequest) {
       confidence: 0,
       cached: false,
       details: { social: [] },
-      error: err.message || `Timeout of ${TIMEOUT_MS}ms exceeded`,
+      error: errorMsg || `Timeout of ${TIMEOUT_MS}ms exceeded`,
     });
   }
 }
-

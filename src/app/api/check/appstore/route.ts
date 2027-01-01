@@ -103,13 +103,14 @@ export async function GET(req: NextRequest) {
   const timeoutId = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
   try {
-    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(normalizedName)}&entity=software&limit=3`;
+    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(normalizedName)}&entity=software&limit=5`;
     const res = await fetch(url, { signal: controller.signal });
     const data = await res.json();
     clearTimeout(timeoutId);
 
     const rawMatches = data.results.map((r: any) => ({
       name: r.trackName,
+      developer: r.artistName || r.sellerName || undefined,
       bundleId: r.bundleId,
       url: r.trackViewUrl,
     }));
@@ -118,7 +119,7 @@ export async function GET(req: NextRequest) {
     const matches = rawMatches.filter((m: any) => 
       m.name.toLowerCase().includes(normalizedName) || 
       m.bundleId.toLowerCase().includes(normalizedName)
-    );
+    ).slice(0, 5);
 
     const status = matches.length > 0 ? "taken" : "available";
     

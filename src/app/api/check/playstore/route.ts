@@ -112,15 +112,48 @@ export async function GET(req: NextRequest) {
     clearTimeout(timeoutId);
 
     // Best-effort scrape: look for app detail links in the search results
-    const appLinks = html.match(/href="\/store\/apps\/details\?id=([^"]+)"/g) || [];
-    
-    // Deduplicate IDs
-    const uniqueIds = Array.from(new Set(appLinks.map(link => {
-      const match = link.match(/id=([^"]+)/);
-      return match ? match[1] : null;
-    }).filter(Boolean)));
+    const regex = /<a[^>]+href="\/store\/apps\/details\?id=([^"&]+)"[^>]*>([\s\S]*?)<\/a>/g;
+    const matches: Array<{
+      bundleId: string;
+      name?: string;
+      developer?: string;
+      url: string;
+    }> = [];
+    const seenIds = new Set<string>();
+    let m: RegExpExecArray | null;
 
-    const status = uniqueIds.length > 0 ? "taken" : "available";
+    while ((m = regex.exec(html)) !== null && matches.length < 5) {
+      const bundleId = m[1];
+      if (seenIds.has(bundleId)) continue;
+      seenIds.add(bundleId);
+      const inner = m[2];
+      const nameMatch = inner.match(/<span class="DdYX5">([^<]+)<\/span>/);
+      const devMatch = inner.match(/<span class="wMUdtb">([^<]+)<\/span>/);
+      matches.push({
+        bundleId,
+        name: nameMatch ? nameMatch[1].trim() : undefined,
+        developer: devMatch ? devMatch[1].trim() : undefined,
+        url: `https://play.google.com/store/apps/details?id=${bundleId}`,
+      });
+    }
+
+    // Fallback: if regex above matched nothing, try simple href match for bundle IDs
+    if (matches.length === 0) {
+      const appLinks = html.match(/href="\/store\/apps\/details\?id=([^"]+)"/g) || [];
+      const uniqueIds = Array.from(new Set(appLinks.map(link => {
+        const match = link.match(/id=([^"]+)/);
+        return match ? match[1] : null;
+      }).filter(Boolean))) as string[];
+
+      for (const id of uniqueIds.slice(0, 5)) {
+        matches.push({
+          bundleId: id,
+          url: `https://play.google.com/store/apps/details?id=${id}`,
+        });
+      }
+    }
+
+    const status = matches.length > 0 ? "taken" : "available";
     const confidence = 0.7; // Lower confidence since it's an unofficial scrape
     
     const responseBody = {
@@ -130,10 +163,7 @@ export async function GET(req: NextRequest) {
       confidence,
       cached: false,
       details: {
-        matches: uniqueIds.slice(0, 3).map(id => ({
-          bundleId: id,
-          url: `https://play.google.com/store/apps/details?id=${id}`
-        }))
+        matches,
       },
       error: null,
     };

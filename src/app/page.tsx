@@ -44,11 +44,15 @@ function MainContent() {
       {/* Results Area */}
       {currentQuery && (
         <div className="mt-20">
-          <ScoreSummary results={results} isChecking={isChecking} />
-          
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <ScoreSummary results={results} isChecking={isChecking} queryName={currentQuery} />
+
+          <div
+            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
+            aria-live="polite"
+            aria-label="Availability check results"
+          >
             {categories.map(cat => (
-              <CategoryCard key={cat} category={cat} state={results[cat]} />
+              <CategoryCard key={cat} category={cat} state={results[cat]} queryName={currentQuery} />
             ))}
           </div>
         </div>
