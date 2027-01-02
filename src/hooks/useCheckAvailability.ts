@@ -42,97 +42,185 @@ export function useCheckAvailability() {
   const currentQueryRef = useRef('');
   
   const { config } = useBYOK();
-  const checkCategoryRef = useRef<(category: Category, name: string) => Promise<void>>(async () => {});
+  const searchIdRef = useRef(0);
+  const inFlightNameRef = useRef<string | null>(null);
+  const searchAbortControllerRef = useRef<AbortController | null>(null);
+  const checkCategoryRef = useRef<
+    (category: Category, name: string, searchId: number, searchSignal?: AbortSignal) => Promise<void>
+  >(async () => {});
 
   useEffect(() => {
     currentQueryRef.current = currentQuery;
   }, [currentQuery]);
 
-  const checkCategory = useCallback(async (category: Category, name: string) => {
-    setResults(prev => ({
-      ...prev,
-      [category]: {
-        status: 'loading',
-        data: null,
-        error: null,
-        retry: () => {
-          void checkCategoryRef.current(category, currentQueryRef.current);
-        }
-      }
-    }));
+  useEffect(() => {
+    return () => {
+      searchAbortControllerRef.current?.abort();
+    };
+  }, []);
 
-    const isByok = category === 'linguistic' && Boolean(config.gemini.enabled && config.gemini.key);
-
-    try {
-      let data: CheckResponseData | null = null;
-      
-      if (isByok) {
-        data = await ProviderAdapter.checkLinguistic('gemini', config.gemini.key, name);
-        if (data) {
-          data.source = 'byok';
-        }
-      } else {
-        const res = await fetch(`/api/check/${category}?name=${encodeURIComponent(name)}`);
-        try {
-          data = (await res.json()) as CheckResponseData;
-        } catch {
-          data = null;
-        }
-
-        if (!res.ok || !data || !data.status) {
-          const errObj = new Error(data?.error || `HTTP ${res.status} or invalid JSON`);
-          Object.assign(errObj, { responseData: data, httpStatus: res.status });
-          throw errObj;
-        }
+  const checkCategory = useCallback(
+    async (category: Category, name: string, searchId: number, searchSignal?: AbortSignal) => {
+      if (searchId !== searchIdRef.current || searchSignal?.aborted) {
+        return;
       }
 
-      setResults(prev => ({
-        ...prev,
-        [category]: {
-          status: 'resolved',
-          data,
-          error: null,
-          retry: () => {
-            void checkCategoryRef.current(category, currentQueryRef.current);
-          }
-        }
-      }));
-    } catch (err: any) {
-      const responseData = (err?.responseData as CheckResponseData | undefined);
-      const syntheticData: CheckResponseData = {
-        category,
-        status: responseData?.status || 'unverified',
-        confidence: responseData?.confidence ?? 0,
-        details: responseData?.details || {},
-        error: responseData?.error || (err instanceof Error ? err.message : 'Fetch failed'),
-        errorCode: responseData?.errorCode,
-        resetAt: responseData?.resetAt,
-        source: isByok ? 'byok' : undefined,
+      const makeRetry = () => () => {
+        void checkCategoryRef.current(
+          category,
+          currentQueryRef.current,
+          searchIdRef.current,
+          searchAbortControllerRef.current?.signal
+        );
       };
-      
-      setResults(prev => ({
-        ...prev,
-        [category]: {
-          status: 'error',
-          data: syntheticData,
-          error: syntheticData.error || 'Fetch failed',
-          retry: () => {
-            void checkCategoryRef.current(category, currentQueryRef.current);
+
+      setResults(prev => {
+        if (searchId !== searchIdRef.current) return prev;
+        return {
+          ...prev,
+          [category]: {
+            status: 'loading',
+            data: null,
+            error: null,
+            retry: makeRetry(),
+          }
+        };
+      });
+
+      const isByok = category === 'linguistic' && Boolean(config.gemini.enabled && config.gemini.key);
+      const timeoutController = new AbortController();
+      let timedOut = false;
+
+      const onSearchAbort = () => {
+        timeoutController.abort();
+      };
+      searchSignal?.addEventListener('abort', onSearchAbort, { once: true });
+
+      const timeoutId = setTimeout(() => {
+        timedOut = true;
+        timeoutController.abort();
+      }, 12_000);
+
+      try {
+        let data: CheckResponseData | null = null;
+
+        if (isByok) {
+          const abortPromise = new Promise<never>((_, reject) => {
+            if (timeoutController.signal.aborted) {
+              reject(new DOMException('Aborted', 'AbortError'));
+              return;
+            }
+            timeoutController.signal.addEventListener(
+              'abort',
+              () => reject(new DOMException('Aborted', 'AbortError')),
+              { once: true }
+            );
+          });
+
+          data = await Promise.race([
+            ProviderAdapter.checkLinguistic('gemini', config.gemini.key, name),
+            abortPromise,
+          ]);
+          if (data) {
+            data.source = 'byok';
+          }
+        } else {
+          const res = await fetch(`/api/check/${category}?name=${encodeURIComponent(name)}`, {
+            signal: timeoutController.signal,
+          });
+          try {
+            data = (await res.json()) as CheckResponseData;
+          } catch {
+            data = null;
+          }
+
+          if (!res.ok || !data || !data.status) {
+            const errObj = new Error(data?.error || `HTTP ${res.status} or invalid JSON`);
+            Object.assign(errObj, { responseData: data, httpStatus: res.status });
+            throw errObj;
           }
         }
-      }));
-    }
-  }, [config]);
+
+        if (searchId !== searchIdRef.current || searchSignal?.aborted) {
+          return;
+        }
+
+        setResults(prev => {
+          if (searchId !== searchIdRef.current) return prev;
+          return {
+            ...prev,
+            [category]: {
+              status: 'resolved',
+              data,
+              error: null,
+              retry: makeRetry(),
+            }
+          };
+        });
+      } catch (err: unknown) {
+        if (searchId !== searchIdRef.current || (searchSignal?.aborted && !timedOut)) {
+          return;
+        }
+
+        const errWithResponse = err as { responseData?: CheckResponseData } | null;
+        const responseData = timedOut ? undefined : errWithResponse?.responseData;
+        const errorMessage = timedOut
+          ? 'Timeout'
+          : responseData?.error || (err instanceof Error ? err.message : 'Fetch failed');
+
+        const syntheticData: CheckResponseData = {
+          category,
+          status: responseData?.status || 'unverified',
+          confidence: responseData?.confidence ?? 0,
+          details: responseData?.details || {},
+          error: errorMessage,
+          errorCode: responseData?.errorCode,
+          resetAt: responseData?.resetAt,
+          source: isByok ? 'byok' : undefined,
+        };
+
+        setResults(prev => {
+          if (searchId !== searchIdRef.current) return prev;
+          return {
+            ...prev,
+            [category]: {
+              status: 'error',
+              data: syntheticData,
+              error: syntheticData.error || 'Fetch failed',
+              retry: makeRetry(),
+            }
+          };
+        });
+      } finally {
+        clearTimeout(timeoutId);
+        searchSignal?.removeEventListener('abort', onSearchAbort);
+      }
+    },
+    [config]
+  );
 
   useEffect(() => {
     checkCategoryRef.current = checkCategory;
   }, [checkCategory]);
 
   const check = useCallback(async (name: string) => {
+    const normalizedName = name.trim().toLowerCase();
+    if (inFlightNameRef.current !== null && normalizedName === inFlightNameRef.current) {
+      return;
+    }
+
+    inFlightNameRef.current = normalizedName;
+    searchIdRef.current += 1;
+    const currentSearchId = searchIdRef.current;
+
+    searchAbortControllerRef.current?.abort();
+    const searchController = new AbortController();
+    searchAbortControllerRef.current = searchController;
+
     currentQueryRef.current = name;
     setIsChecking(true);
     setCurrentQuery(name);
-    
+
     // Reset to loading state for all
     const loadingState = (Object.keys(initialState) as Category[]).reduce((acc, cat) => {
       acc[cat] = {
@@ -140,19 +228,32 @@ export function useCheckAvailability() {
         data: null,
         error: null,
         retry: () => {
-          void checkCategoryRef.current(cat, name);
+          void checkCategoryRef.current(
+            cat,
+            currentQueryRef.current,
+            searchIdRef.current,
+            searchAbortControllerRef.current?.signal
+          );
         }
       };
       return acc;
     }, {} as OrchestrationState);
-    
+
     setResults(loadingState);
 
     const categories: Category[] = ['domains', 'social', 'appstore', 'playstore', 'github', 'linguistic', 'trademark'];
-    const promises = categories.map((cat) => checkCategory(cat, name));
+    const promises = categories.map((cat) =>
+      checkCategory(cat, name, currentSearchId, searchController.signal)
+    );
 
-    await Promise.allSettled(promises);
-    setIsChecking(false);
+    try {
+      await Promise.allSettled(promises);
+    } finally {
+      if (searchIdRef.current === currentSearchId) {
+        inFlightNameRef.current = null;
+        setIsChecking(false);
+      }
+    }
   }, [checkCategory]);
 
   return { results, check, isChecking, currentQuery };

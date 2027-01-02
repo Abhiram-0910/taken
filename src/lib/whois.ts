@@ -3,7 +3,8 @@
  *
  * Rules:
  * - "taken" only if a line starts with "domain name:" and its value equals `domain` (case-insensitive)
- * - "available" only if a line starts with "no match for", "domain not found", or "not found",
+ * - "available" only if a line starts with "no match for", "domain not found", "not found",
+ *   or starts with "the queried object does not exist" and contains "domain not found",
  *   there is no "domain name:" line, and the response does not contain error/rate-limit signals
  *   ("unavailable", "quota", "limit", "try again")
  * - anything else (including empty text) is "unverified"
@@ -36,7 +37,9 @@ export function parseWhoisAvailability(
     } else if (
       line.startsWith("no match for") ||
       line.startsWith("domain not found") ||
-      line.startsWith("not found")
+      line.startsWith("not found") ||
+      (line.startsWith("the queried object does not exist") &&
+        line.includes("domain not found"))
     ) {
       hasNotFoundLine = true;
     }

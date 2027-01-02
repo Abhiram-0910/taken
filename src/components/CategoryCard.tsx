@@ -150,14 +150,20 @@ export function CategoryCard({ category, state, queryName }: CategoryCardProps) 
                 <div className="space-y-3 border-t border-[#e5dfd3] pt-3 mt-3">
                   <p className="text-stamp-red font-bold font-archivo">{translatedError?.message}</p>
 
-                  {isZero && state.retry ? (
-                    <button
-                      onClick={() => state.retry?.()}
-                      className="inline-flex items-center gap-2 text-xs font-archivo text-brass hover:text-[#c29d63] transition-colors bg-brass/10 hover:bg-brass/20 px-3 py-1.5 rounded-sm uppercase tracking-wide font-bold min-h-[44px]"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      Retry Check
-                    </button>
+                  {(isZero || (state.data.error === 'Timeout' && !resetAt)) && state.retry ? (
+                    <>
+                      {translatedError?.nextAction && (
+                        <p className="text-ink/60 text-xs font-archivo">{translatedError.nextAction}</p>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => state.retry?.()}
+                        className="inline-flex items-center gap-2 text-xs font-archivo text-brass hover:text-[#c29d63] transition-colors bg-brass/10 hover:bg-brass/20 px-3 py-1.5 rounded-sm uppercase tracking-wide font-bold min-h-[44px]"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        Retry Check
+                      </button>
+                    </>
                   ) : translatedError?.actionType === 'openSettings' ? (
                     <button
                       onClick={() => setSettingsOpen(true)}

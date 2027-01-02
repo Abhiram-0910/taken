@@ -128,18 +128,13 @@ function SocialBody({ data, name }: { data?: CategoryResultData | null; name?: s
     <div className="space-y-1 border-t border-[#e5dfd3] pt-3 mt-3">
       {socialItems.map((item) => {
         const isManual = item.status === "manual_check_required" || item.platform in MANUAL_PLATFORMS;
-        const platformLabel =
-          item.platform === "x"
-            ? "X"
-            : MANUAL_PLATFORMS[item.platform] ||
-              item.platform.charAt(0).toUpperCase() + item.platform.slice(1);
         return (
           <div
             key={item.platform}
-            className="flex items-center justify-between gap-2 text-xs font-ibm-plex-mono py-1"
+            className="flex flex-wrap items-center justify-between gap-2 text-xs font-ibm-plex-mono py-1 min-w-0"
           >
             <span className="text-ink/80 capitalize">{item.platform}</span>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               {isManual ? (
                 <span className="text-stamp-gray font-bold text-xs">Not auto-checked</span>
               ) : (
@@ -147,7 +142,7 @@ function SocialBody({ data, name }: { data?: CategoryResultData | null; name?: s
               )}
               <VerifyLink
                 href={item.url}
-                label={isManual ? `Check on ${platformLabel}` : "Profile"}
+                label={isManual ? "Check" : "Profile"}
               />
             </div>
           </div>

@@ -27,11 +27,10 @@ export function SearchInput({ onSearch, isLoading }: SearchInputProps) {
         placeholder="Enter a brand name to check..."
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        disabled={isLoading}
       />
       <button
         type="submit"
-        disabled={isLoading || !query.trim()}
+        disabled={!query.trim()}
         className="absolute inset-y-2 right-2 px-6 bg-brass hover:bg-[#c29d63] disabled:bg-[#d6cfbe] disabled:text-ink/40 text-ink font-bold rounded-sm transition-all font-archivo tracking-wide uppercase text-sm"
       >
         {isLoading ? 'Checking...' : 'Check'}
