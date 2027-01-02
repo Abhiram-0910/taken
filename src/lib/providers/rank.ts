@@ -57,7 +57,7 @@ function stripNamespacePrefix(modelId: string): string {
 export function classify(provider: ProviderName, modelId: string): ModelClassification {
   const lower = modelId.toLowerCase();
 
-  if (provider === 'openrouter') {
+  if (provider === 'openrouter' || (provider === 'compat' && lower.includes('/'))) {
     const hasAllowedVendor = OPENROUTER_VENDOR_PREFIXES.some((prefix) =>
       lower.startsWith(prefix)
     );
@@ -179,9 +179,10 @@ export function buildLadder(provider: ProviderName, models: readonly ModelInfo[]
   const small: ModelInfo[] = [];
   const mid: ModelInfo[] = [];
   const large: ModelInfo[] = [];
+  const isMarket = provider === 'openrouter' || provider === 'compat';
 
   for (const model of models) {
-    if (provider === 'openrouter' && model.textOnly === false) {
+    if (isMarket && model.textOnly === false) {
       continue;
     }
     const { usable, tier } = classify(provider, model.id);
@@ -197,14 +198,17 @@ export function buildLadder(provider: ProviderName, models: readonly ModelInfo[]
     }
   }
 
-  small.sort(provider === 'openrouter' ? compareOpenRouterSmall : compareNewestFirst);
-  mid.sort(compareNewestFirst);
-  large.sort(compareNewestFirst);
+  small.sort(isMarket ? compareOpenRouterSmall : compareNewestFirst);
+  if (small.length >= 2) {
+    return small.slice(0, 2).map((m) => m.id);
+  }
 
+  mid.sort(compareNewestFirst);
   const primaryPool = [...small, ...mid];
   if (primaryPool.length > 0) {
     return primaryPool.slice(0, 2).map((m) => m.id);
   }
 
+  large.sort(compareNewestFirst);
   return large.slice(0, 2).map((m) => m.id);
 }

@@ -46,6 +46,7 @@ const initialConfig: BYOKConfig = {
   grok: makeEmptyState(),
   openrouter: makeEmptyState(),
   gemini: makeEmptyState(),
+  compat: makeEmptyState(),
 };
 
 const BYOKContext = createContext<BYOKContextType | undefined>(undefined);
@@ -60,6 +61,7 @@ export function BYOKProvider({ children }: { children: ReactNode }) {
     grok: 0,
     openrouter: 0,
     gemini: 0,
+    compat: 0,
   });
 
   const commitConfig = (updater: (prev: BYOKConfig) => BYOKConfig) => {

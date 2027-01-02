@@ -1,8 +1,9 @@
 import { callGemini, type LinguisticFinding } from '@/lib/linguistic';
+import { COMPAT_PRESETS, type CompatPreset, type CompatPresetId } from './compat';
 import { callLinguisticLLM } from './llm';
 import { buildLadder } from './rank';
 
-export type ProviderName = 'openai' | 'anthropic' | 'grok' | 'openrouter' | 'gemini';
+export type ProviderName = 'openai' | 'anthropic' | 'grok' | 'openrouter' | 'gemini' | 'compat';
 
 export interface ProviderMeta {
   label: string;
@@ -42,6 +43,12 @@ export const PROVIDER_META: Record<ProviderName, ProviderMeta> = {
     consoleName: 'the xAI console',
     experimental: true,
   },
+  compat: {
+    label: 'Other (OpenAI-compatible)',
+    placeholder: 'sk-...',
+    consoleName: 'your provider dashboard',
+    experimental: true,
+  },
 };
 
 export const PROVIDER_BROWSER_OK: Record<ProviderName, boolean> = {
@@ -50,6 +57,7 @@ export const PROVIDER_BROWSER_OK: Record<ProviderName, boolean> = {
   grok: true,
   openrouter: true,
   gemini: true,
+  compat: true,
 };
 
 export interface ModelInfo {
@@ -107,7 +115,7 @@ const ERROR_LABELS: Record<FetchModelsErrorCode, string> = {
 function mapHttpStatusToErrorCode(status: number, provider?: ProviderName): FetchModelsErrorCode {
   if (status === 400 && provider === 'grok') return 'AUTH_FAILED';
   if (status === 401 || status === 403) return 'AUTH_FAILED';
-  if (status === 429) return 'QUOTA_EXHAUSTED';
+  if (status === 402 || status === 429) return 'QUOTA_EXHAUSTED';
   return 'UPSTREAM_ERROR';
 }
 
@@ -144,6 +152,15 @@ function parseTimestamp(val: unknown): number | undefined {
   return undefined;
 }
 
+function parseOptionalPrice(rawPrice: unknown): number | undefined {
+  const isNonEmptyScalar =
+    typeof rawPrice === 'number' ||
+    (typeof rawPrice === 'string' && rawPrice.trim().length > 0);
+  if (!isNonEmptyScalar) return undefined;
+  const price = Number(rawPrice);
+  return Number.isFinite(price) ? price : undefined;
+}
+
 function mapProviderModels(provider: ProviderName, data: unknown): ModelInfo[] | null {
   const root = data as Record<string, unknown> | null;
   if (provider === 'gemini') {
@@ -161,11 +178,21 @@ function mapProviderModels(provider: ProviderName, data: unknown): ModelInfo[] |
       });
   }
 
-  if (!Array.isArray(root?.data)) return null;
-  return root.data.map((m: Record<string, unknown>) => {
+  const rawList = Array.isArray(root?.data)
+    ? root.data
+    : provider === 'compat' && Array.isArray(data)
+      ? data
+      : null;
+  if (!rawList) return null;
+
+  return rawList.map((m: Record<string, unknown>) => {
     const id = String(m?.id ?? '');
     const display =
-      provider === 'anthropic' ? m?.display_name : provider === 'openrouter' ? m?.name : undefined;
+      provider === 'anthropic'
+        ? m?.display_name
+        : provider === 'openrouter' || provider === 'compat'
+          ? m?.name
+          : undefined;
     const name = typeof display === 'string' && display ? display : id;
     const info: ModelInfo = { id, name };
 
@@ -174,15 +201,34 @@ function mapProviderModels(provider: ProviderName, data: unknown): ModelInfo[] |
 
     if (provider === 'openrouter') {
       const pricing = m?.pricing as Record<string, unknown> | undefined;
-      if (pricing && pricing.prompt !== undefined && pricing.prompt !== null && pricing.prompt !== '') {
-        const price = Number(pricing.prompt);
-        if (Number.isFinite(price)) info.promptPrice = price;
-      }
+      const price = parseOptionalPrice(pricing?.prompt);
+      if (price !== undefined) info.promptPrice = price;
+
       const arch = m?.architecture as Record<string, unknown> | undefined;
       if (arch && Array.isArray(arch.output_modalities)) {
         info.textOnly =
           arch.output_modalities.length > 0 &&
           arch.output_modalities.every((mod) => mod === 'text');
+      }
+    } else if (provider === 'compat') {
+      const pricing = m?.pricing as Record<string, unknown> | undefined;
+      const rawPrice =
+        m?.input_cost_per_token !== undefined && m?.input_cost_per_token !== null
+          ? m.input_cost_per_token
+          : pricing?.prompt;
+      const price = parseOptionalPrice(rawPrice);
+      if (price !== undefined) info.promptPrice = price;
+
+      const arch = m?.architecture as Record<string, unknown> | undefined;
+      const outputModalities = Array.isArray(m?.output_modalities)
+        ? m.output_modalities
+        : Array.isArray(arch?.output_modalities)
+          ? arch.output_modalities
+          : undefined;
+      if (outputModalities) {
+        info.textOnly =
+          outputModalities.length > 0 &&
+          outputModalities.every((mod) => mod === 'text');
       }
     }
     return info;
@@ -194,7 +240,11 @@ type SafeGetResult =
   | { ok: false; response: FetchModelsResponse };
 
 export class ProviderAdapter {
-  static async fetchModels(provider: ProviderName, apiKey: string): Promise<FetchModelsResponse> {
+  static async fetchModels(
+    provider: ProviderName,
+    apiKey: string,
+    preset?: CompatPresetId
+  ): Promise<FetchModelsResponse> {
     try {
       switch (provider) {
         case 'openai':
@@ -232,6 +282,8 @@ export class ProviderAdapter {
             { 'x-goog-api-key': apiKey },
             'Direct Client-Side'
           );
+        case 'compat':
+          return await this.fetchCompatModels(apiKey, preset);
         default:
           return buildErrorResult(provider, 'UPSTREAM_ERROR');
       }
@@ -244,15 +296,17 @@ export class ProviderAdapter {
     provider: ProviderName,
     apiKey: string,
     name: string,
-    opts?: { ladder?: string[]; signal?: AbortSignal }
+    opts?: { ladder?: string[]; signal?: AbortSignal; preset?: CompatPresetId },
+    preset?: CompatPresetId
   ): Promise<LinguisticCheckResponse> {
+    const compatPreset = preset ?? opts?.preset;
     let result;
     if (provider === 'gemini') {
       result = await callGemini(apiKey, name);
     } else {
       let ladder = opts?.ladder;
       if (ladder === undefined) {
-        const modelsRes = await this.fetchModels(provider, apiKey);
+        const modelsRes = await this.fetchModels(provider, apiKey, compatPreset);
         if (modelsRes.errorCode) {
           const mapped =
             modelsRes.errorCode === 'NETWORK_OR_CORS' ? 'UPSTREAM_ERROR' : modelsRes.errorCode;
@@ -260,7 +314,7 @@ export class ProviderAdapter {
         }
         ladder = buildLadder(provider, modelsRes.models);
       }
-      result = await callLinguisticLLM(provider, apiKey, ladder, name, opts?.signal);
+      result = await callLinguisticLLM(provider, apiKey, ladder, name, opts?.signal, compatPreset);
     }
 
     if (!result.ok) throw new Error(result.errorCode);
@@ -383,6 +437,55 @@ export class ProviderAdapter {
       'https://openrouter.ai/api/v1/models',
       headers,
       'Direct Client-Side'
+    );
+  }
+
+  private static resolveCompatPreset(preset?: CompatPresetId): CompatPreset | undefined {
+    if (!preset || !Object.prototype.hasOwnProperty.call(COMPAT_PRESETS, preset)) {
+      return undefined;
+    }
+    return COMPAT_PRESETS[preset];
+  }
+
+  private static async fetchCompatModels(
+    apiKey: string,
+    preset?: CompatPresetId
+  ): Promise<FetchModelsResponse> {
+    const presetConfig = this.resolveCompatPreset(preset);
+    if (!presetConfig) {
+      return buildErrorResult('compat', 'UPSTREAM_ERROR');
+    }
+
+    const isProxy = presetConfig.routing === 'proxy';
+    const routing: TrustReceiptInfo['routing'] = isProxy ? 'Server-Proxy' : 'Direct Client-Side';
+    const headers: Record<string, string> = isProxy
+      ? { 'x-compat-key': apiKey }
+      : { Authorization: `Bearer ${apiKey}` };
+
+    const buildUrl = (path: string) =>
+      isProxy
+        ? `/api/proxy/compat/${presetConfig.id}${path}`
+        : `${presetConfig.baseUrl}${path}`;
+    const buildReceiptUrl = (path: string) =>
+      isProxy ? `${presetConfig.baseUrl}${path} (Proxied)` : undefined;
+
+    if (presetConfig.authCheckPath) {
+      const keyCheck = await this.executeGetJson(
+        'compat',
+        buildUrl(presetConfig.authCheckPath),
+        headers,
+        routing,
+        buildReceiptUrl(presetConfig.authCheckPath)
+      );
+      if (!keyCheck.ok) return keyCheck.response;
+    }
+
+    return this.fetchSingleEndpoint(
+      'compat',
+      buildUrl('/models'),
+      headers,
+      routing,
+      buildReceiptUrl('/models')
     );
   }
 }

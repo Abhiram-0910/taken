@@ -15,7 +15,7 @@ export function proxy(request: NextRequest) {
     base-uri 'self';
     form-action 'self';
     frame-ancestors 'none';
-    connect-src 'self' generativelanguage.googleapis.com api.anthropic.com api.x.ai openrouter.ai api.openai.com;
+    connect-src 'self' generativelanguage.googleapis.com api.anthropic.com api.x.ai openrouter.ai api.openai.com api.aicredits.in api.groq.com api.together.xyz api.mistral.ai api.deepseek.com;
     upgrade-insecure-requests;
   `
   // Replace newline characters and spaces

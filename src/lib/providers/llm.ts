@@ -4,6 +4,7 @@ import {
   type CallGeminiResult,
   type LinguisticErrorCode,
 } from '@/lib/linguistic';
+import { COMPAT_PRESETS, type CompatPresetId } from './compat';
 import type { ProviderName } from './index';
 
 const PER_ATTEMPT_TIMEOUT_MS = 10_000;
@@ -44,8 +45,9 @@ function buildRequestSpec(
   provider: NonGeminiProvider,
   apiKey: string,
   model: string,
-  content: string
-): ProviderRequestSpec {
+  content: string,
+  preset?: CompatPresetId
+): ProviderRequestSpec | null {
   if (provider === 'openai') {
     return {
       url: '/api/proxy/openai/v1/chat/completions',
@@ -106,6 +108,39 @@ function buildRequestSpec(
     };
   }
 
+  if (provider === 'compat') {
+    const presetConfig =
+      preset && Object.prototype.hasOwnProperty.call(COMPAT_PRESETS, preset)
+        ? COMPAT_PRESETS[preset]
+        : undefined;
+    if (!presetConfig) {
+      return null;
+    }
+    const isProxy = presetConfig.routing === 'proxy';
+    return {
+      url: isProxy
+        ? `/api/proxy/compat/${presetConfig.id}/chat/completions`
+        : `${presetConfig.baseUrl}/chat/completions`,
+      headers: isProxy
+        ? {
+            'Content-Type': 'application/json',
+            'x-compat-key': apiKey,
+          }
+        : {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'user', content }],
+        max_tokens: 1024,
+      }),
+      extractText: (data: unknown) =>
+        (data as { choices?: Array<{ message?: { content?: unknown } }> })
+          ?.choices?.[0]?.message?.content,
+    };
+  }
+
   // grok (xAI)
   return {
     url: 'https://api.x.ai/v1/chat/completions',
@@ -139,7 +174,7 @@ function mapHttpFailure(status: number): LinguisticErrorCode {
   if (status === 401 || status === 403) {
     return 'AUTH_FAILED';
   }
-  if (status === 429) {
+  if (status === 402 || status === 429) {
     return 'QUOTA_EXHAUSTED';
   }
   return 'UPSTREAM_ERROR';
@@ -150,13 +185,17 @@ async function runSingleAttempt(
   apiKey: string,
   model: string,
   content: string,
-  externalSignal?: AbortSignal
+  externalSignal?: AbortSignal,
+  preset?: CompatPresetId
 ): Promise<CallGeminiResult | 'TRY_NEXT_MODEL'> {
   if (externalSignal?.aborted) {
     return { ok: false, errorCode: 'TIMEOUT' };
   }
 
-  const spec = buildRequestSpec(provider, apiKey, model, content);
+  const spec = buildRequestSpec(provider, apiKey, model, content, preset);
+  if (!spec) {
+    return { ok: false, errorCode: 'UPSTREAM_ERROR' };
+  }
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), PER_ATTEMPT_TIMEOUT_MS);
   const onExternalAbort = () => controller.abort();
@@ -231,12 +270,13 @@ export async function callLinguisticLLM(
   apiKey: string,
   ladder: readonly string[],
   name: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  preset?: CompatPresetId
 ): Promise<CallGeminiResult> {
   const content = `${buildLinguisticPrompt(name)}\n\n${JSON_SUFFIX}`;
 
   for (const model of ladder) {
-    const attemptResult = await runSingleAttempt(provider, apiKey, model, content, signal);
+    const attemptResult = await runSingleAttempt(provider, apiKey, model, content, signal, preset);
     if (attemptResult === 'TRY_NEXT_MODEL') {
       continue;
     }
