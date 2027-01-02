@@ -205,7 +205,7 @@ export function translateError(
   }
 
   // 3. Timeout
-  if (errorLower.includes('timeout of') || errorLower.includes('aborterror')) {
+  if (errorLower === 'timeout' || errorLower.includes('timeout of') || errorLower.includes('aborterror')) {
     return {
       message: "The service took too long to respond. This result is excluded from your overall score.",
       nextAction: "This usually means their servers are busy. Please try again in a few moments."
@@ -246,6 +246,8 @@ export function translateError(
 
   if (
     /http \d{3}/.test(errorLower) || 
+    errorLower === 'network error' ||
+    errorLower === 'upstream error' ||
     errorLower.includes('fetch failed') || 
     errorLower.includes('endpoint execution error') || 
     errorLower.includes('probe') || 

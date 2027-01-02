@@ -89,6 +89,7 @@ export const redis = rawRedis
   : null;
 
 // In-memory fallback cache for local dev when Upstash env vars are not set
+const MEMORY_CACHE_MAX_ENTRIES = 500;
 const memoryCache = new Map<string, { value: any; expiresAt: number }>();
 
 export function prefixKey(key: string): string {
@@ -154,10 +155,24 @@ export async function cacheSet<T>(
 
   // Memory fallback
   try {
+    const now = Date.now();
+    memoryCache.forEach((entry, entryKey) => {
+      if (now >= entry.expiresAt) {
+        memoryCache.delete(entryKey);
+      }
+    });
+    if (memoryCache.has(key)) {
+      memoryCache.delete(key);
+    }
     memoryCache.set(key, {
       value: data,
-      expiresAt: Date.now() + ttlSeconds * 1000,
+      expiresAt: now + ttlSeconds * 1000,
     });
+    while (memoryCache.size > MEMORY_CACHE_MAX_ENTRIES) {
+      const oldestKey = memoryCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      memoryCache.delete(oldestKey);
+    }
   } catch {
     // never throw
   }

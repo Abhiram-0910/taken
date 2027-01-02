@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { rateLimit, getClientIp } from '@/lib/rateLimit';
+import { publicError } from '@/lib/publicError';
 
 export const runtime = 'edge';
 
@@ -99,8 +100,9 @@ async function proxyOpenAI(req: NextRequest, params: { path: string[] }) {
       statusText: upstreamRes.statusText,
       headers: resHeaders
     });
-  } catch (err: any) {
-    return new Response(JSON.stringify({ error: err.message }), {
+  } catch (err: unknown) {
+    console.error('[OpenAI Proxy Error]', err instanceof Error ? err.message : String(err));
+    return new Response(JSON.stringify({ error: publicError(err) }), {
       status: 500,
       headers: { 'Content-Type': 'application/json' }
     });

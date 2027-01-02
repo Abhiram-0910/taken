@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cacheGet, cacheSet } from "@/lib/redis";
 import { rateLimit, getClientIp } from "@/lib/rateLimit";
+import { publicError } from "@/lib/publicError";
 
 export const runtime = "nodejs";
 
@@ -52,8 +53,8 @@ async function checkGitHub(normalizedName: string, remainingTimeMs: number): Pro
     return { platform: "github", url, status: "unverified", confidence: 0, error: `HTTP ${res.status}` };
   } catch (err: unknown) {
     clearTimeout(timeoutId);
-    const errorMsg = err instanceof Error ? (err.name === "AbortError" ? "Timeout" : err.message) : String(err);
-    return { platform: "github", url, status: "unverified", confidence: 0, error: errorMsg };
+    console.error("[Social GitHub Probe Error]", err instanceof Error ? err.message : String(err));
+    return { platform: "github", url, status: "unverified", confidence: 0, error: publicError(err) };
   }
 }
 
@@ -210,7 +211,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json(responseBody);
   } catch (err: unknown) {
-    const errorMsg = err instanceof Error ? err.message : String(err);
+    console.error("[Social Check Error]", err instanceof Error ? err.message : String(err));
     return NextResponse.json({
       category: "social",
       query: normalizedName,
@@ -218,7 +219,7 @@ export async function GET(req: NextRequest) {
       confidence: 0,
       cached: false,
       details: { social: [] },
-      error: errorMsg || `Timeout of ${TIMEOUT_MS}ms exceeded`,
+      error: publicError(err),
     });
   }
 }

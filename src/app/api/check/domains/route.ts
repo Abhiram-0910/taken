@@ -3,6 +3,7 @@ import net from "net";
 import { cacheGet, cacheSet } from "@/lib/redis";
 import { rateLimit, getClientIp } from "@/lib/rateLimit";
 import { parseWhoisAvailability } from "@/lib/whois";
+import { publicError } from "@/lib/publicError";
 
 export const runtime = "nodejs";
 
@@ -15,7 +16,18 @@ interface DomainCheckResult {
   method: "rdap" | "whois" | "timeout";
   rdapAttempted?: boolean;
   rdapError?: string | null;
+  whoisHint?: string;
   error: string | null;
+}
+
+function extractWhoisHint(text: string): string {
+  for (const rawLine of text.split(/\r?\n/)) {
+    const cleaned = rawLine.replace(/[\u0000-\u001F\u007F-\u009F]/g, "").trim();
+    if (cleaned.length > 0) {
+      return cleaned.slice(0, 80);
+    }
+  }
+  return "";
 }
 
 // Only TLDs verified working via RDAP in A0 (200 = taken, 404 = available).
@@ -105,17 +117,18 @@ async function checkDomain(tld: string, normalizedName: string, remainingTimeMs:
         status,
         method: "whois",
         rdapAttempted: false,
+        ...(status === "unverified" ? { whoisHint: extractWhoisHint(whoisText) } : {}),
         error: status === "unverified" ? "Unparseable WHOIS response" : null,
       };
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
+      console.error("[Domains WHOIS Error]", tld, err instanceof Error ? err.message : String(err));
       return {
         tld,
         domain,
         status: "unverified",
         method: "whois",
         rdapAttempted: false,
-        error: msg || "WHOIS failed",
+        error: publicError(err),
       };
     }
   }
@@ -142,8 +155,8 @@ async function checkDomain(tld: string, normalizedName: string, remainingTimeMs:
     rdapErr = `RDAP HTTP ${res.status}`;
   } catch (err: unknown) {
     clearTimeout(rdapTimeout);
-    const e = err instanceof Error ? err : null;
-    rdapErr = e?.name === "AbortError" ? `RDAP timeout (${remainingTimeMs}ms)` : e?.message || String(err);
+    console.error("[Domains RDAP Error]", tld, err instanceof Error ? err.message : String(err));
+    rdapErr = publicError(err);
   }
 
   // WHOIS fallback if RDAP fails or returns non-definitive status
@@ -157,10 +170,11 @@ async function checkDomain(tld: string, normalizedName: string, remainingTimeMs:
       method: "whois",
       rdapAttempted: true,
       rdapError: rdapErr,
+      ...(status === "unverified" ? { whoisHint: extractWhoisHint(whoisText) } : {}),
       error: status === "unverified" ? "Unparseable WHOIS output" : null,
     };
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[Domains WHOIS Fallback Error]", tld, err instanceof Error ? err.message : String(err));
     return {
       tld,
       domain,
@@ -168,7 +182,7 @@ async function checkDomain(tld: string, normalizedName: string, remainingTimeMs:
       method: "whois",
       rdapAttempted: true,
       rdapError: rdapErr,
-      error: msg || "RDAP and WHOIS probes failed",
+      error: publicError(err),
     };
   }
 }
@@ -316,7 +330,9 @@ export async function GET(req: NextRequest) {
     }
 
     return NextResponse.json(responseBody);
-  } catch (err: any) {
+  } catch (err: unknown) {
+    console.error("[Domains Check Error]", err instanceof Error ? err.message : String(err));
+    const safeErr = publicError(err);
     return NextResponse.json({
       category: "domains",
       query: normalizedName,
@@ -330,10 +346,10 @@ export async function GET(req: NextRequest) {
           domain: `${normalizedName}.${tld}`,
           status: "unverified",
           method: "timeout",
-          error: err.message || "Endpoint execution error",
+          error: safeErr,
         })),
       },
-      error: err.message || `Timeout of ${TIMEOUT_MS}ms exceeded`,
+      error: safeErr,
     });
   }
 }

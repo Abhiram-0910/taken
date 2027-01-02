@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cacheGet, cacheSet } from "@/lib/redis";
 import { rateLimit, getClientIp } from "@/lib/rateLimit";
+import { publicError } from "@/lib/publicError";
 
 export const runtime = "edge";
 
@@ -130,8 +131,8 @@ export async function GET(req: NextRequest) {
 
     clearTimeout(timeoutId);
 
-    // If GitHub returns 401 or 403 (invalid credential), return unverified with SERVER_CREDENTIAL_INVALID
-    if (userRes.status === 401 || userRes.status === 403 || repoRes.status === 401 || repoRes.status === 403) {
+    // HTTP 401 -> invalid server credential
+    if (userRes.status === 401 || repoRes.status === 401) {
       return NextResponse.json({
         category: "github",
         query: normalizedName,
@@ -144,7 +145,31 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // If rate limited or other API error, we should return unverified
+    // HTTP 403/429 or exhausted/retry-after headers -> rate limited / service unavailable
+    const isGitHubRateLimited = (res: Response) =>
+      res.status === 403 ||
+      res.status === 429 ||
+      res.headers.get("x-ratelimit-remaining") === "0" ||
+      res.headers.has("retry-after");
+
+    if (isGitHubRateLimited(userRes) || isGitHubRateLimited(repoRes)) {
+      console.error("[GitHub Rate Limit]", {
+        userStatus: userRes.status,
+        repoStatus: repoRes.status,
+      });
+      return NextResponse.json({
+        category: "github",
+        query: normalizedName,
+        status: "unverified",
+        confidence: 0.0,
+        cached: false,
+        details: { userTaken: false, repoMatches: [] },
+        error: "GitHub API temporarily unavailable",
+        errorCode: "SERVICE_UNAVAILABLE",
+      });
+    }
+
+    // Other API errors -> unverified
     if (!userRes.ok && userRes.status !== 404) {
       throw new Error(`GitHub User API error: ${userRes.status}`);
     }
@@ -195,8 +220,9 @@ export async function GET(req: NextRequest) {
 
     await cacheSet("github", normalizedName, responseBody, 3600);
     return NextResponse.json(responseBody);
-  } catch (err: any) {
+  } catch (err: unknown) {
     clearTimeout(timeoutId);
+    console.error("[GitHub Check Error]", err instanceof Error ? err.message : String(err));
     return NextResponse.json({
       category: "github",
       query: normalizedName,
@@ -204,7 +230,7 @@ export async function GET(req: NextRequest) {
       confidence: 0,
       cached: false,
       details: { userTaken: false, repoMatches: [] },
-      error: err.name === "AbortError" ? `Timeout of ${TIMEOUT_MS}ms exceeded` : err.message,
+      error: publicError(err),
     });
   }
 }

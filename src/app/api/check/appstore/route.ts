@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cacheGet, cacheSet } from "@/lib/redis";
 import { rateLimit, getClientIp } from "@/lib/rateLimit";
+import { publicError } from "@/lib/publicError";
 
 export const runtime = "edge";
 
@@ -135,8 +136,9 @@ export async function GET(req: NextRequest) {
 
     await cacheSet("appstore", normalizedName, responseBody, 3600);
     return NextResponse.json(responseBody);
-  } catch (err: any) {
+  } catch (err: unknown) {
     clearTimeout(timeoutId);
+    console.error("[AppStore Check Error]", err instanceof Error ? err.message : String(err));
     return NextResponse.json({
       category: "appstore",
       query: normalizedName,
@@ -144,7 +146,7 @@ export async function GET(req: NextRequest) {
       confidence: 0,
       cached: false,
       details: { matches: [] },
-      error: err.name === "AbortError" ? `Timeout of ${TIMEOUT_MS}ms exceeded` : err.message,
+      error: publicError(err),
     });
   }
 }
