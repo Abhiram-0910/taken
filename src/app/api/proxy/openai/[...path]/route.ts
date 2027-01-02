@@ -85,7 +85,10 @@ async function proxyOpenAI(req: NextRequest, params: { path: string[] }) {
   }
 
   try {
-    const upstreamRes = await fetch(targetUrl, options);
+    const upstreamRes = await fetch(targetUrl, {
+      ...options,
+      signal: AbortSignal.timeout(20000),
+    });
     
     // Pass back the response cleanly
     const resHeaders = new Headers();
@@ -101,6 +104,17 @@ async function proxyOpenAI(req: NextRequest, params: { path: string[] }) {
       headers: resHeaders
     });
   } catch (err: unknown) {
+    if (
+      typeof err === 'object' &&
+      err !== null &&
+      ((err as { name?: unknown }).name === 'AbortError' ||
+        (err as { name?: unknown }).name === 'TimeoutError')
+    ) {
+      return new Response(JSON.stringify({ error: 'Timeout' }), {
+        status: 504,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
     console.error('[OpenAI Proxy Error]', err instanceof Error ? err.message : String(err));
     return new Response(JSON.stringify({ error: publicError(err) }), {
       status: 500,
