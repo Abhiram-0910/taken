@@ -85,13 +85,13 @@ for (const name of TAKEN_NAMES) {
   const comDomain = domains.details?.domains?.find((d) => d.tld === "com");
   row(name, "domains/.com", "taken", comDomain?.status ?? "MISSING");
 
-  // social — github must be "taken", x must be "taken" (instagram excluded)
+  // social — github must be "taken"; x is "manual_check_required" (deliberate slice 4A change, instagram excluded)
   const social = await call("social", name);
   const socialItems = social.details?.social ?? [];
   const ghSocial = socialItems.find((p) => p.platform === "github");
   const xSocial = socialItems.find((p) => p.platform === "x");
   row(name, "social/github", "taken", ghSocial?.status ?? "MISSING");
-  row(name, "social/x", "taken", xSocial?.status ?? "MISSING");
+  row(name, "social/x", "manual_check_required", xSocial?.status ?? "MISSING");
 
   // appstore — overall status must be "taken"
   const appstore = await call("appstore", name);
@@ -119,11 +119,11 @@ for (const name of FREE_NAMES) {
   const github = await call("github", name);
   row(name, "github", "available", github.status ?? "MISSING");
 
-  // social/x — must be "available" (github in social endpoint, instagram excluded)
+  // social/x — must be "manual_check_required" (deliberate slice 4A change; no longer auto-probed)
   const social = await call("social", name);
   const socialItems = social.details?.social ?? [];
   const xSocial = socialItems.find((p) => p.platform === "x");
-  row(name, "social/x", "available", xSocial?.status ?? "MISSING");
+  row(name, "social/x", "manual_check_required", xSocial?.status ?? "MISSING");
 
   // appstore — overall status must be "available"
   const appstore = await call("appstore", name);

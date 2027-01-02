@@ -71,32 +71,16 @@ function getInstagramResult(normalizedName: string): SocialCheckResult {
 }
 
 /**
- * Check X/Twitter via HTTP HEAD
+ * X/Twitter is always manual_check_required — never auto-probed (slice 4A)
  */
-async function checkX(normalizedName: string, remainingTimeMs: number): Promise<SocialCheckResult> {
-  const url = `https://x.com/${normalizedName}`;
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), remainingTimeMs);
-
-  try {
-    const res = await fetch(url, { 
-      method: "HEAD", 
-      signal: controller.signal,
-      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" }
-    });
-    clearTimeout(timeoutId);
-
-    if (res.status === 200) return { platform: "x", url, status: "taken", confidence: 0.6, error: null };
-    // X aggressively rate-limits or returns 403 for non-existent users
-    // We leave it unverified on 403 to avoid false positives (saying available when just rate limited)
-    if (res.status === 404) return { platform: "x", url, status: "available", confidence: 0.6, error: null };
-    
-    return { platform: "x", url, status: "unverified", confidence: 0, error: `HTTP ${res.status}` };
-  } catch (err: unknown) {
-    clearTimeout(timeoutId);
-    const errorMsg = err instanceof Error ? (err.name === "AbortError" ? "Timeout" : err.message) : String(err);
-    return { platform: "x", url, status: "unverified", confidence: 0, error: errorMsg };
-  }
+function getXResult(normalizedName: string): SocialCheckResult {
+  return {
+    platform: "x",
+    url: `https://x.com/${normalizedName}`,
+    status: "manual_check_required",
+    confidence: 0,
+    error: null,
+  };
 }
 
 export async function GET(req: NextRequest) {
@@ -175,9 +159,9 @@ export async function GET(req: NextRequest) {
         social: ["github", "x", "instagram"].map((platform) => ({
           platform,
           url: platform === "instagram" ? `https://www.instagram.com/${normalizedName}/` : `https://${platform === "x" ? "x.com" : "github.com"}/${normalizedName}`,
-          status: platform === "instagram" ? "manual_check_required" : "unverified",
+          status: platform === "github" ? "unverified" : "manual_check_required",
           confidence: 0,
-          error: platform === "instagram" ? null : `Forced timeout of ${TIMEOUT_MS}ms exceeded`,
+          error: platform === "github" ? `Forced timeout of ${TIMEOUT_MS}ms exceeded` : null,
         })),
       },
       error: `Timeout of ${TIMEOUT_MS}ms exceeded`,
@@ -187,45 +171,26 @@ export async function GET(req: NextRequest) {
   const startTime = Date.now();
   
   try {
-    const [githubResult, xResult] = await Promise.all([
-      checkGitHub(normalizedName, Math.max(100, TIMEOUT_MS - (Date.now() - startTime))),
-      checkX(normalizedName, Math.max(100, TIMEOUT_MS - (Date.now() - startTime))),
-    ]);
+    const githubResult = await checkGitHub(
+      normalizedName,
+      Math.max(100, TIMEOUT_MS - (Date.now() - startTime))
+    );
+    const xResult = getXResult(normalizedName);
     const instagramResult = getInstagramResult(normalizedName);
 
     const results = [githubResult, xResult, instagramResult];
 
-    // A2 Social Trust Logic:
-    // - Instagram is ALWAYS manual_check_required (not counted in trusted calculation)
-    // - X is trusted per A1 results (all 3 taken -> taken, all 3 random -> available)
-    // - GitHub is trusted
-    // - Category status: any trusted platform taken -> taken; else all trusted available -> available; else unverified
-    // - confidence = min over trusted platforms
-    // - Never return available when no platform was verifiable
-
-    const trustedResults = [githubResult, xResult];
-
-    const trustedTaken = trustedResults.filter((r) => r.status === "taken");
-    const trustedVerifiable = trustedResults.filter((r) => r.status === "taken" || r.status === "available");
-
-    let overallStatus: "available" | "taken" | "unverified" = "unverified";
-
-    if (trustedTaken.length > 0) {
-      overallStatus = "taken";
-    } else if (trustedResults.length > 0 && trustedResults.every((r) => r.status === "available")) {
-      overallStatus = "available";
-    } else {
-      overallStatus = "unverified";
-    }
-
-    const overallConfidence =
-      trustedVerifiable.length > 0
-        ? Math.min(...trustedVerifiable.map((r) => r.confidence))
-        : 0;
-
-    const hasErrorsOrUnverified = trustedResults.some(
-      (r) => r.status === "unverified" || r.error !== null
-    );
+    // Slice 4A Social Trust Logic:
+    // - X and Instagram are ALWAYS manual_check_required (no auto-probe for either)
+    // - Category status and confidence come strictly from GitHub
+    // - Never return available unless GitHub was verified available
+    const overallStatus: "available" | "taken" | "unverified" =
+      githubResult.status === "manual_check_required"
+        ? "unverified"
+        : githubResult.status;
+    const overallConfidence = githubResult.confidence;
+    const hasErrorsOrUnverified =
+      githubResult.status === "unverified" || githubResult.error !== null;
 
     const responseBody = {
       category: "social",
@@ -234,7 +199,9 @@ export async function GET(req: NextRequest) {
       confidence: Math.round(overallConfidence * 100) / 100,
       cached: false,
       details: { social: results },
-      error: hasErrorsOrUnverified ? "One or more social checks could not be verified" : null,
+      error: hasErrorsOrUnverified
+        ? githubResult.error || "GitHub social check could not be verified"
+        : null,
     };
 
     if (!hasErrorsOrUnverified) {

@@ -88,6 +88,9 @@ export interface CategoryResultData {
  */
 export function reason(category: string, data?: CategoryResultData | null): string {
   if (!data) return "No result data";
+  if (data.status === "unverified") {
+    return "Could not verify this automatically. Check manually.";
+  }
 
   switch (category) {
     case "domains": {
@@ -104,24 +107,23 @@ export function reason(category: string, data?: CategoryResultData | null): stri
       if (available.length === domains.length) {
         return `All checked TLDs available (${available.join(", ")})`;
       }
+      if (available.length > 0) {
+        return `${available.join(", ")} available`;
+      }
       return "Some TLDs could not be verified";
     }
 
     case "social": {
       const social: SocialItem[] = data.details?.social ?? [];
       if (!social.length) return "No platforms checked";
-      const trusted = social.filter(
-        (p) => p.platform === "github" || p.platform === "x"
-      );
-      const taken = trusted.filter((p) => p.status === "taken").map((p) => p.platform);
-      const available = trusted.filter((p) => p.status === "available").map((p) => p.platform);
-      if (taken.length > 0) {
-        return `Handle taken on: ${taken.join(", ")}`;
+      const gh = social.find((p) => p.platform === "github");
+      if (gh?.status === "taken") {
+        return "Handle taken on GitHub. X and Instagram: open the links to check";
       }
-      if (available.length > 0) {
-        return `Handle available on: ${available.join(", ")}`;
+      if (gh?.status === "available") {
+        return "Handle available on GitHub. X and Instagram: open the links to check";
       }
-      return "Could not verify any trusted social platform";
+      return "Could not verify this automatically. Check manually.";
     }
 
     case "appstore": {
@@ -237,7 +239,10 @@ export function buildReport(
 
     const data = state.data;
     const status: string = data?.status ?? "unverified";
-    const reasonText = reason(cat, data);
+    const reasonText =
+      status === "unverified"
+        ? "Could not verify this automatically. Check manually."
+        : reason(cat, data);
     const label = formatCategoryLabel(cat);
 
     if (status === "unverified") {
@@ -318,7 +323,7 @@ function buildCategoryLinks(cat: string, name: string, data?: CategoryResultData
       break;
     }
     case "appstore": {
-      links.push(`[App Store search](${appStoreSearchUrl(name)})`);
+      links.push(`[Search App Store (via Google)](${appStoreSearchUrl(name)})`);
       const matches: AppMatch[] = data.details?.matches ?? [];
       for (const m of matches.slice(0, 3)) {
         if (m.url) links.push(`[${m.name ?? m.bundleId ?? "App"}](${m.url})`);

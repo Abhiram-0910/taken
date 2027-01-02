@@ -111,9 +111,33 @@ export async function GET(req: NextRequest) {
     const html = await res.text();
     clearTimeout(timeoutId);
 
+    if (!res.ok) {
+      return NextResponse.json({
+        category: "playstore",
+        query: normalizedName,
+        status: "unverified",
+        confidence: 0,
+        cached: false,
+        details: { matches: [] },
+        error: `HTTP ${res.status}`,
+      });
+    }
+
+    if (html.includes("consent.google.com")) {
+      return NextResponse.json({
+        category: "playstore",
+        query: normalizedName,
+        status: "unverified",
+        confidence: 0,
+        cached: false,
+        details: { matches: [] },
+        error: "Google consent interstitial returned",
+      });
+    }
+
     // Best-effort scrape: look for app detail links in the search results
     const regex = /<a[^>]+href="\/store\/apps\/details\?id=([^"&]+)"[^>]*>([\s\S]*?)<\/a>/g;
-    const matches: Array<{
+    const parsedMatches: Array<{
       bundleId: string;
       name?: string;
       developer?: string;
@@ -122,14 +146,14 @@ export async function GET(req: NextRequest) {
     const seenIds = new Set<string>();
     let m: RegExpExecArray | null;
 
-    while ((m = regex.exec(html)) !== null && matches.length < 5) {
+    while ((m = regex.exec(html)) !== null) {
       const bundleId = m[1];
       if (seenIds.has(bundleId)) continue;
       seenIds.add(bundleId);
       const inner = m[2];
       const nameMatch = inner.match(/<span class="DdYX5">([^<]+)<\/span>/);
       const devMatch = inner.match(/<span class="wMUdtb">([^<]+)<\/span>/);
-      matches.push({
+      parsedMatches.push({
         bundleId,
         name: nameMatch ? nameMatch[1].trim() : undefined,
         developer: devMatch ? devMatch[1].trim() : undefined,
@@ -138,37 +162,76 @@ export async function GET(req: NextRequest) {
     }
 
     // Fallback: if regex above matched nothing, try simple href match for bundle IDs
-    if (matches.length === 0) {
-      const appLinks = html.match(/href="\/store\/apps\/details\?id=([^"]+)"/g) || [];
-      const uniqueIds = Array.from(new Set(appLinks.map(link => {
-        const match = link.match(/id=([^"]+)/);
-        return match ? match[1] : null;
-      }).filter(Boolean))) as string[];
+    if (parsedMatches.length === 0) {
+      const appLinks = html.match(/href="\/store\/apps\/details\?id=([^"&]+)"/g) || [];
+      const uniqueIds = Array.from(
+        new Set(
+          appLinks
+            .map((link) => {
+              const match = link.match(/id=([^"&]+)/);
+              return match ? match[1] : null;
+            })
+            .filter(Boolean)
+        )
+      ) as string[];
 
-      for (const id of uniqueIds.slice(0, 5)) {
-        matches.push({
+      for (const id of uniqueIds) {
+        parsedMatches.push({
           bundleId: id,
           url: `https://play.google.com/store/apps/details?id=${id}`,
         });
       }
     }
 
-    const status = matches.length > 0 ? "taken" : "available";
-    const confidence = 0.7; // Lower confidence since it's an unofficial scrape
-    
+    const compactQuery = normalizedName.replace(/\s+/g, "");
+    const matches = parsedMatches
+      .filter((item) => {
+        const nameCompact = (item.name ?? "").toLowerCase().replace(/\s+/g, "");
+        const bundleCompact = item.bundleId.toLowerCase().replace(/\s+/g, "");
+        return (
+          nameCompact.includes(compactQuery) ||
+          bundleCompact.includes(compactQuery)
+        );
+      })
+      .slice(0, 5);
+
+    const parsedCount = parsedMatches.length;
+    const hasNoResultsMarker = /no results for\b/i.test(html);
+
+    let status: "available" | "taken" | "unverified" = "unverified";
+    let confidence = 0;
+    let error: string | null = null;
+
+    if (matches.length > 0) {
+      status = "taken";
+      confidence = 0.7; // Lower confidence since it's an unofficial scrape
+    } else if (parsedCount > 0) {
+      status = "available";
+      confidence = 0.7;
+    } else if (hasNoResultsMarker) {
+      status = "available";
+      confidence = 0.7;
+    } else {
+      status = "unverified";
+      confidence = 0;
+      error = "Play Store search returned no parseable links or no-results marker";
+    }
+
     const responseBody = {
       category: "playstore",
       query: normalizedName,
-      status: status,
+      status,
       confidence,
       cached: false,
       details: {
         matches,
       },
-      error: null,
+      error,
     };
 
-    await cacheSet("playstore", normalizedName, responseBody, 3600);
+    if (status !== "unverified") {
+      await cacheSet("playstore", normalizedName, responseBody, 3600);
+    }
     return NextResponse.json(responseBody);
   } catch (err: any) {
     clearTimeout(timeoutId);

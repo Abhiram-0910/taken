@@ -40,13 +40,11 @@ export function instagramProfileUrl(name: string): string {
 }
 
 /**
- * App Store search URL.
+ * App Store search URL via Google site-search.
  * NOTE: https://apps.apple.com/search?term=... returns 404.
- * Fallback: App Store landing page.
  */
 export function appStoreSearchUrl(name: string): string {
-  // Direct search URL doesn't work reliably; use iTunes search page as UX fallback
-  return `https://www.apple.com/search/${encodeURIComponent(name)}?src=itunes_serp`;
+  return `https://www.google.com/search?q=site:apps.apple.com+${encodeURIComponent(name)}`;
 }
 
 /** App Store direct listing URL (from iTunes API trackViewUrl) */

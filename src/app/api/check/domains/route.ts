@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import net from "net";
 import { cacheGet, cacheSet } from "@/lib/redis";
 import { rateLimit, getClientIp } from "@/lib/rateLimit";
+import { parseWhoisAvailability } from "@/lib/whois";
 
 export const runtime = "nodejs";
 
@@ -17,11 +18,12 @@ interface DomainCheckResult {
   error: string | null;
 }
 
+// Only TLDs verified working via RDAP in A0 (200 = taken, 404 = available).
+// .co has no working RDAP endpoint here and uses WHOIS directly.
 const RDAP_SERVERS: Record<string, string> = {
   com: "https://rdap.verisign.com/com/v1/domain/",
   io: "https://rdap.identitydigital.services/rdap/domain/",
-  co: "https://rdap.nic.co/domain/",
-  ai: "https://rdap.nic.ai/domain/",
+  ai: "https://rdap.identitydigital.services/rdap/domain/",
 };
 
 const WHOIS_SERVERS: Record<string, string[]> = {
@@ -86,49 +88,17 @@ function queryWhois(domain: string, hosts: string[], timeoutMs: number): Promise
 }
 
 /**
- * Parse raw WHOIS response text to determine domain availability
- */
-function parseWhoisAvailability(whoisText: string): "available" | "taken" | "unverified" {
-  const lower = whoisText.toLowerCase();
-
-  if (
-    lower.includes("domain name:") ||
-    lower.includes("registry domain id:") ||
-    lower.includes("creation date:") ||
-    lower.includes("registrar:") ||
-    lower.includes("name server:") ||
-    lower.includes("registrant name:") ||
-    lower.includes("status: active") ||
-    lower.includes("status: clienttransferprohibited")
-  ) {
-    return "taken";
-  }
-
-  if (
-    lower.includes("no match for") ||
-    lower.includes("not found") ||
-    lower.includes("domain status: no object found") ||
-    lower.includes("is free") ||
-    lower.includes("available") ||
-    lower.includes("no data found")
-  ) {
-    return "available";
-  }
-
-  return "unverified";
-}
-
-/**
- * Check a single domain using RDAP primary + WHOIS fallback
+ * Check a single domain using RDAP primary (where proven) + WHOIS fallback
  */
 async function checkDomain(tld: string, normalizedName: string, remainingTimeMs: number): Promise<DomainCheckResult> {
   const domain = `${normalizedName}.${tld}`;
+  const rdapBase = RDAP_SERVERS[tld];
 
-  // For .ai, jump directly to WHOIS since public RDAP is unavailable
-  if (tld === "ai") {
+  // If no working RDAP server for this TLD (e.g. .co), query WHOIS directly
+  if (!rdapBase) {
     try {
-      const whoisText = await queryWhois(domain, WHOIS_SERVERS.ai, Math.min(remainingTimeMs, 3000));
-      const status = parseWhoisAvailability(whoisText);
+      const whoisText = await queryWhois(domain, WHOIS_SERVERS[tld], Math.min(remainingTimeMs, 3000));
+      const status = parseWhoisAvailability(whoisText, domain);
       return {
         tld,
         domain,
@@ -137,14 +107,15 @@ async function checkDomain(tld: string, normalizedName: string, remainingTimeMs:
         rdapAttempted: false,
         error: status === "unverified" ? "Unparseable WHOIS response" : null,
       };
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
       return {
         tld,
         domain,
         status: "unverified",
         method: "whois",
         rdapAttempted: false,
-        error: err.message || "WHOIS failed",
+        error: msg || "WHOIS failed",
       };
     }
   }
@@ -155,7 +126,7 @@ async function checkDomain(tld: string, normalizedName: string, remainingTimeMs:
   let rdapErr: string | null = null;
 
   try {
-    const rdapUrl = `${RDAP_SERVERS[tld]}${domain}`;
+    const rdapUrl = `${rdapBase}${domain}`;
     const res = await fetch(rdapUrl, {
       signal: controller.signal,
       headers: { Accept: "application/rdap+json, application/json" },
@@ -169,15 +140,16 @@ async function checkDomain(tld: string, normalizedName: string, remainingTimeMs:
       return { tld, domain, status: "available", method: "rdap", rdapAttempted: true, error: null };
     }
     rdapErr = `RDAP HTTP ${res.status}`;
-  } catch (err: any) {
+  } catch (err: unknown) {
     clearTimeout(rdapTimeout);
-    rdapErr = err.name === "AbortError" ? `RDAP timeout (${remainingTimeMs}ms)` : err.message || String(err);
+    const e = err instanceof Error ? err : null;
+    rdapErr = e?.name === "AbortError" ? `RDAP timeout (${remainingTimeMs}ms)` : e?.message || String(err);
   }
 
   // WHOIS fallback if RDAP fails or returns non-definitive status
   try {
     const whoisText = await queryWhois(domain, WHOIS_SERVERS[tld], Math.min(remainingTimeMs, 2500));
-    const status = parseWhoisAvailability(whoisText);
+    const status = parseWhoisAvailability(whoisText, domain);
     return {
       tld,
       domain,
@@ -187,7 +159,8 @@ async function checkDomain(tld: string, normalizedName: string, remainingTimeMs:
       rdapError: rdapErr,
       error: status === "unverified" ? "Unparseable WHOIS output" : null,
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
     return {
       tld,
       domain,
@@ -195,7 +168,7 @@ async function checkDomain(tld: string, normalizedName: string, remainingTimeMs:
       method: "whois",
       rdapAttempted: true,
       rdapError: rdapErr,
-      error: err.message || "RDAP and WHOIS probes failed",
+      error: msg || "RDAP and WHOIS probes failed",
     };
   }
 }
@@ -299,7 +272,7 @@ export async function GET(req: NextRequest) {
       status: "unverified",
       confidence: 0.0,
       cached: false,
-      details: { domains: timedOutDomains },
+      details: { primaryTld: "com", domains: timedOutDomains },
       error: `Timeout of ${TIMEOUT_MS}ms exceeded`,
     });
   }
@@ -316,18 +289,14 @@ export async function GET(req: NextRequest) {
 
     const results = await Promise.all(domainCheckPromises);
 
-    const hasErrorsOrUnverified = results.some((r) => r.status === "unverified" || r.error !== null);
-    const availableCount = results.filter((r) => r.status === "available").length;
+    const comResult = results.find((r) => r.tld === "com");
+    const comVerified = comResult !== undefined && comResult.status !== "unverified";
+    const overallStatus: "available" | "taken" | "unverified" = comResult
+      ? comResult.status
+      : "unverified";
+
     const verifiedCount = results.filter((r) => r.status !== "unverified").length;
-
-    let overallStatus: "available" | "taken" | "unverified" = "taken";
-    if (hasErrorsOrUnverified) {
-      overallStatus = "unverified";
-    } else if (availableCount > 0) {
-      overallStatus = "available";
-    }
-
-    const confidence = verifiedCount / tlds.length;
+    const confidence = comVerified ? verifiedCount / tlds.length : 0;
 
     const responseBody = {
       category: "domains",
@@ -335,12 +304,14 @@ export async function GET(req: NextRequest) {
       status: overallStatus,
       confidence: Math.round(confidence * 100) / 100,
       cached: false,
-      details: { domains: results },
-      error: hasErrorsOrUnverified ? "One or more TLD checks could not be verified" : null,
+      details: { primaryTld: "com", domains: results },
+      error: comVerified
+        ? null
+        : comResult?.error || "Primary .com domain check could not be verified",
     };
 
-    // Fix #3: Write to cache after successful check
-    if (!hasErrorsOrUnverified) {
+    // Cache only when .com was verified
+    if (comVerified) {
       await cacheSet("domains", normalizedName, responseBody, 3600);
     }
 
@@ -353,6 +324,7 @@ export async function GET(req: NextRequest) {
       confidence: 0.0,
       cached: false,
       details: {
+        primaryTld: "com",
         domains: tlds.map((tld) => ({
           tld,
           domain: `${normalizedName}.${tld}`,

@@ -175,7 +175,7 @@ function AppStoreBody({ data }: { data?: CategoryResultData | null }) {
         <p className="text-xs font-ibm-plex-mono text-ink/60">
           No app found with this name.
         </p>
-        <VerifyLink href={appStoreSearchUrl(query)} label="Search App Store" />
+        <VerifyLink href={appStoreSearchUrl(query)} label="Search App Store (via Google)" />
         {data?.cached && <CachedBadge />}
       </div>
     );
@@ -210,7 +210,7 @@ function AppStoreBody({ data }: { data?: CategoryResultData | null }) {
         );
       })}
       <div className="pt-1">
-        <VerifyLink href={appStoreSearchUrl(query)} label="Search App Store" />
+        <VerifyLink href={appStoreSearchUrl(query)} label="Search App Store (via Google)" />
       </div>
       {data?.cached && <CachedBadge />}
     </div>
