@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { useBYOK } from '@/components/BYOKContext';
-import { ProviderAdapter } from '@/lib/providers';
+import { useBYOK, type BYOKState } from '@/components/BYOKContext';
+import { ProviderAdapter, type ProviderName } from '@/lib/providers';
 
 export type Category = 'domains' | 'social' | 'appstore' | 'playstore' | 'github' | 'linguistic' | 'trademark';
 
@@ -14,6 +14,7 @@ export interface CheckResponseData {
   errorCode?: string;
   resetAt?: string;
   source?: 'byok' | 'server';
+  byokProvider?: ProviderName;
 }
 
 export type EndpointState = {
@@ -87,7 +88,16 @@ export function useCheckAvailability() {
         };
       });
 
-      const isByok = category === 'linguistic' && Boolean(config.gemini.enabled && config.gemini.key);
+      const activeByokEntry =
+        category === 'linguistic'
+          ? (Object.entries(config) as [ProviderName, BYOKState][]).find(
+              ([, s]) => s.enabled && s.status === 'verified' && Boolean(s.key)
+            )
+          : undefined;
+      const isByok = Boolean(activeByokEntry);
+      const byokProvider = activeByokEntry?.[0];
+      const byokState = activeByokEntry?.[1];
+
       const timeoutController = new AbortController();
       let timedOut = false;
 
@@ -99,12 +109,12 @@ export function useCheckAvailability() {
       const timeoutId = setTimeout(() => {
         timedOut = true;
         timeoutController.abort();
-      }, 12_000);
+      }, isByok ? 25_000 : 12_000);
 
       try {
         let data: CheckResponseData | null = null;
 
-        if (isByok) {
+        if (isByok && byokProvider && byokState) {
           const abortPromise = new Promise<never>((_, reject) => {
             if (timeoutController.signal.aborted) {
               reject(new DOMException('Aborted', 'AbortError'));
@@ -118,11 +128,15 @@ export function useCheckAvailability() {
           });
 
           data = await Promise.race([
-            ProviderAdapter.checkLinguistic('gemini', config.gemini.key, name),
+            ProviderAdapter.checkLinguistic(byokProvider, byokState.key, name, {
+              ladder: byokState.ladder,
+              signal: timeoutController.signal,
+            }),
             abortPromise,
           ]);
           if (data) {
             data.source = 'byok';
+            data.byokProvider = byokProvider;
           }
         } else {
           const res = await fetch(`/api/check/${category}?name=${encodeURIComponent(name)}`, {
@@ -177,6 +191,7 @@ export function useCheckAvailability() {
           errorCode: responseData?.errorCode,
           resetAt: responseData?.resetAt,
           source: isByok ? 'byok' : undefined,
+          byokProvider: isByok ? byokProvider : undefined,
         };
 
         setResults(prev => {

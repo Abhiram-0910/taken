@@ -59,7 +59,7 @@ export function TrustReceipt({ receipt }: TrustReceiptProps) {
 
       {!isDirect && (
         <div className="mt-4 p-3 bg-brass/10 border border-brass/30 rounded-sm text-ink/80 leading-relaxed text-xs">
-          <strong className="text-brass">Security Note:</strong> Your key was passed through our server for this one request due to {receipt.provider}'s edge layer blocking direct browser calls. It was held only in-memory and was immediately dropped. It was never logged or stored.
+          <strong className="text-brass">Security Note:</strong> Your key was passed through our server for this one request due to {receipt.provider}&apos;s edge layer blocking direct browser calls. It was held only in-memory and was immediately dropped. It was never logged or stored.
         </div>
       )}
     </div>

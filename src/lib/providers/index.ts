@@ -4,6 +4,46 @@ import { buildLadder } from './rank';
 
 export type ProviderName = 'openai' | 'anthropic' | 'grok' | 'openrouter' | 'gemini';
 
+export interface ProviderMeta {
+  label: string;
+  placeholder: string;
+  consoleName: string;
+  experimental: boolean;
+}
+
+export const PROVIDER_META: Record<ProviderName, ProviderMeta> = {
+  gemini: {
+    label: 'Google Gemini',
+    placeholder: 'AIza...',
+    consoleName: 'Google AI Studio',
+    experimental: false,
+  },
+  openrouter: {
+    label: 'OpenRouter',
+    placeholder: 'sk-or-v1-...',
+    consoleName: 'OpenRouter',
+    experimental: true,
+  },
+  anthropic: {
+    label: 'Anthropic',
+    placeholder: 'sk-ant-...',
+    consoleName: 'the Anthropic Console',
+    experimental: true,
+  },
+  openai: {
+    label: 'OpenAI',
+    placeholder: 'sk-...',
+    consoleName: 'the OpenAI dashboard',
+    experimental: true,
+  },
+  grok: {
+    label: 'xAI Grok',
+    placeholder: 'xai-...',
+    consoleName: 'the xAI console',
+    experimental: true,
+  },
+};
+
 export const PROVIDER_BROWSER_OK: Record<ProviderName, boolean> = {
   openai: true,
   anthropic: true,
@@ -64,7 +104,8 @@ const ERROR_LABELS: Record<FetchModelsErrorCode, string> = {
   UPSTREAM_ERROR: 'Provider error',
 };
 
-function mapHttpStatusToErrorCode(status: number): FetchModelsErrorCode {
+function mapHttpStatusToErrorCode(status: number, provider?: ProviderName): FetchModelsErrorCode {
+  if (status === 400 && provider === 'grok') return 'AUTH_FAILED';
   if (status === 401 || status === 403) return 'AUTH_FAILED';
   if (status === 429) return 'QUOTA_EXHAUSTED';
   return 'UPSTREAM_ERROR';
@@ -281,7 +322,7 @@ export class ProviderAdapter {
       clearTimeout(timeoutId);
       return {
         ok: false,
-        response: buildErrorResult(provider, mapHttpStatusToErrorCode(res.status), receipt),
+        response: buildErrorResult(provider, mapHttpStatusToErrorCode(res.status, provider), receipt),
       };
     }
 

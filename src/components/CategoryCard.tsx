@@ -5,6 +5,7 @@ import { translateError } from '@/lib/errorTranslator';
 import { useBYOK } from './BYOKContext';
 import { EvidenceBody } from '@/components/EvidenceBody';
 import { reason } from '@/lib/evidence';
+import { PROVIDER_META, type ProviderName } from '@/lib/providers';
 
 interface CategoryCardProps {
   category: string;
@@ -139,12 +140,18 @@ export function CategoryCard({ category, state, queryName }: CategoryCardProps) 
             {dataStatus === 'unverified' && (() => {
               const errorCode = state.data?.errorCode;
               const source = state.data?.source;
+              const byokProvider = state.data?.byokProvider as ProviderName | undefined;
+              const providerLabel =
+                byokProvider && byokProvider in PROVIDER_META
+                  ? PROVIDER_META[byokProvider].label
+                  : 'Gemini';
               const translatedError = translateError(
                 state.error || state.data.error,
                 errorCode,
                 resetAt,
                 countdown,
-                source
+                source,
+                providerLabel
               );
               return (
                 <div className="space-y-3 border-t border-[#e5dfd3] pt-3 mt-3">

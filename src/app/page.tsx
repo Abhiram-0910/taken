@@ -9,15 +9,22 @@ import { SettingsPanel } from '@/components/SettingsPanel';
 import { Settings } from 'lucide-react';
 
 function Header() {
-  const { setSettingsOpen } = useBYOK();
+  const { setSettingsOpen, config } = useBYOK();
+  const hasActiveKey = Object.values(config).some((s) => s.enabled);
   return (
     <div className="relative text-center mb-16 space-y-4">
       <button 
         onClick={() => setSettingsOpen(true)}
         className="absolute top-0 right-0 p-2 text-paper/70 hover:text-paper hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brass focus-visible:ring-offset-2 focus-visible:ring-offset-[#1C1B19] rounded-full transition-colors"
-        aria-label="Settings"
+        aria-label={hasActiveKey ? "Settings (your key is active)" : "Settings"}
       >
         <Settings className="w-6 h-6" />
+        {hasActiveKey && (
+          <span
+            aria-hidden="true"
+            className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-brass ring-2 ring-ledger"
+          />
+        )}
       </button>
       <h1 className="text-6xl font-black tracking-tight font-archivo uppercase text-paper">
         Is it Taken?

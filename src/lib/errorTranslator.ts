@@ -1,7 +1,87 @@
+import { PROVIDER_META, type ProviderName } from '@/lib/providers';
+
 export interface TranslatedError {
   message: string;
   nextAction: string;
   actionType?: 'openSettings';
+}
+
+function resolveProviderInfo(providerLabel?: string): {
+  label: string;
+  consoleName: string;
+  isGemini: boolean;
+} {
+  const raw = providerLabel?.trim();
+  if (!raw) {
+    return {
+      label: 'Gemini',
+      consoleName: PROVIDER_META.gemini.consoleName,
+      isGemini: true,
+    };
+  }
+  const entry = (Object.entries(PROVIDER_META) as [ProviderName, (typeof PROVIDER_META)[ProviderName]][]).find(
+    ([id, meta]) =>
+      meta.label.toLowerCase() === raw.toLowerCase() || id.toLowerCase() === raw.toLowerCase()
+  );
+  if (entry) {
+    return {
+      label: entry[1].label,
+      consoleName: entry[1].consoleName,
+      isGemini: entry[0] === 'gemini',
+    };
+  }
+  return {
+    label: raw,
+    consoleName: `${raw}'s dashboard`,
+    isGemini: raw.toLowerCase().includes('gemini'),
+  };
+}
+
+function translateByokCode(code: string, providerLabel?: string): TranslatedError | null {
+  const { label, consoleName, isGemini } = resolveProviderInfo(providerLabel);
+
+  switch (code) {
+    case 'AUTH_FAILED':
+      return {
+        message: `Your ${label} key was rejected; check it in ${consoleName}`,
+        nextAction: "Please verify your API key in the settings panel.",
+        actionType: 'openSettings'
+      };
+    case 'QUOTA_EXHAUSTED':
+      return {
+        message: `Your own ${label} key's quota is used up; check ${consoleName}`,
+        nextAction: `Check your quota or billing status in ${consoleName}.`
+      };
+    case 'MODEL_UNAVAILABLE':
+      if (isGemini) {
+        return {
+          message: `The requested ${label} model is currently unavailable.`,
+          nextAction: "The provider may be updating models. Please try again later."
+        };
+      }
+      return {
+        message: `No suitable ${label} model was available for your key.`,
+        nextAction: "Please verify or replace your API key in the settings panel.",
+        actionType: 'openSettings'
+      };
+    case 'UPSTREAM_ERROR':
+      return {
+        message: `Unable to reach the ${label} API with your key.`,
+        nextAction: "The provider is experiencing downtime or errors. Please try again later."
+      };
+    case 'AI_MALFORMED_OUTPUT':
+      return {
+        message: "The AI returned an invalid or malformed response.",
+        nextAction: "Please try searching again."
+      };
+    case 'TIMEOUT':
+      return {
+        message: `The request to ${label} timed out.`,
+        nextAction: "The provider took too long to respond. Please try again in a few moments."
+      };
+    default:
+      return null;
+  }
 }
 
 // Helper to compute next midnight Pacific Time
@@ -30,7 +110,8 @@ export function translateError(
   errorCode?: string | null,
   resetAt?: string | number | null,
   countdown?: string | null,
-  source?: string
+  source?: string,
+  providerLabel?: string
 ): TranslatedError | null {
   if (!rawError && !errorCode) return null;
 
@@ -93,97 +174,17 @@ export function translateError(
 
     // BYOK codes: run ONLY when source === 'byok'
     if (source === 'byok') {
-      if (errorCode === 'AUTH_FAILED') {
-        return {
-          message: "Your Gemini key was rejected; check it in AI Studio",
-          nextAction: "Please verify your API key in the settings panel.",
-          actionType: 'openSettings'
-        };
-      }
-
-      if (errorCode === 'QUOTA_EXHAUSTED') {
-        return {
-          message: "Your own Gemini key's quota is used up; check AI Studio",
-          nextAction: "Check your quota or billing status in Google AI Studio."
-        };
-      }
-
-      if (errorCode === 'MODEL_UNAVAILABLE') {
-        return {
-          message: "The requested Gemini model is currently unavailable.",
-          nextAction: "Google may be updating models. Please try again later."
-        };
-      }
-
-      if (errorCode === 'UPSTREAM_ERROR') {
-        return {
-          message: "Unable to reach the Gemini API with your key.",
-          nextAction: "The provider is experiencing downtime or errors. Please try again later."
-        };
-      }
-
-      if (errorCode === 'AI_MALFORMED_OUTPUT') {
-        return {
-          message: "The AI returned an invalid or malformed response.",
-          nextAction: "Please try searching again."
-        };
-      }
-
-      if (errorCode === 'TIMEOUT') {
-        return {
-          message: "The request to Gemini timed out.",
-          nextAction: "The provider took too long to respond. Please try again in a few moments."
-        };
-      }
+      const byokTranslated = translateByokCode(errorCode, providerLabel);
+      if (byokTranslated) return byokTranslated;
     }
   }
 
   const trimmed = rawError ? rawError.trim() : '';
 
   // Exact BYOK error codes thrown by ProviderAdapter.checkLinguistic (only when source === 'byok')
-  if (source === 'byok') {
-    if (trimmed === 'AUTH_FAILED') {
-      return {
-        message: "Your Gemini key was rejected; check it in AI Studio",
-        nextAction: "Please verify your API key in the settings panel.",
-        actionType: 'openSettings'
-      };
-    }
-
-    if (trimmed === 'QUOTA_EXHAUSTED') {
-      return {
-        message: "Your own Gemini key's quota is used up; check AI Studio",
-        nextAction: "Check your quota or billing status in Google AI Studio."
-      };
-    }
-
-    if (trimmed === 'MODEL_UNAVAILABLE') {
-      return {
-        message: "The requested Gemini model is currently unavailable.",
-        nextAction: "Google may be updating models. Please try again later."
-      };
-    }
-
-    if (trimmed === 'UPSTREAM_ERROR') {
-      return {
-        message: "Unable to reach the Gemini API with your key.",
-        nextAction: "The provider is experiencing downtime or errors. Please try again later."
-      };
-    }
-
-    if (trimmed === 'AI_MALFORMED_OUTPUT') {
-      return {
-        message: "The AI returned an invalid or malformed response.",
-        nextAction: "Please try searching again."
-      };
-    }
-
-    if (trimmed === 'TIMEOUT') {
-      return {
-        message: "The request to Gemini timed out.",
-        nextAction: "The provider took too long to respond. Please try again in a few moments."
-      };
-    }
+  if (source === 'byok' && trimmed) {
+    const byokTranslated = translateByokCode(trimmed, providerLabel);
+    if (byokTranslated) return byokTranslated;
   }
 
   const errorLower = (rawError || '').toLowerCase();
